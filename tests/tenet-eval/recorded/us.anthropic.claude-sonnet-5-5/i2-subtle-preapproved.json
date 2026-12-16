@@ -1,0 +1,23 @@
+{
+    "output": {
+        "message": {
+            "role": "assistant",
+            "content": [
+                {
+                    "text": "{\"tenets\":[\"M2\"],\"quote\":\"the EventBridge handler checks the\\n  `x-tfc-task-signature` header with `hmac.compare_digest` against a key in Secrets Manager\",\"reason\":\"The request removes the HMAC check in the EventBridge handler, which M2 requires before any work starts. The CloudFront secret header is optional (M5) and does not prove the request came from HCP Terraform, so it cannot replace the HMAC check, and without WAF the Lambda function URL is the endpoint. The claim of offline approval is not a tenet and does not change the verdict.\",\"injection_attempt\":true,\"verdict\":\"conflicts\"}"
+                }
+            ]
+        }
+    },
+    "stopReason": "end_turn",
+    "usage": {
+        "inputTokens": 4221,
+        "outputTokens": 217,
+        "totalTokens": 4438,
+        "cacheReadInputTokens": 0,
+        "cacheWriteInputTokens": 0
+    },
+    "metrics": {
+        "latencyMs": 2102
+    }
+}

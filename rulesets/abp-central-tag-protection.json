@@ -1,0 +1,37 @@
+{
+  "name": "abp-central-tag-protection",
+  "target": "tag",
+  "enforcement": "active",
+  "conditions": {
+    "ref_name": {
+      "include": [
+        "refs/tags/v*"
+      ],
+      "exclude": []
+    },
+    "repository_name": {
+      "include": [
+        "abp-central"
+      ],
+      "exclude": []
+    }
+  },
+  "rules": [
+    {
+      "type": "deletion"
+    },
+    {
+      "type": "update"
+    },
+    {
+      "type": "creation"
+    }
+  ],
+  "bypass_actors": [
+    {
+      "actor_id": "__RELEASE_APP_ID__",
+      "actor_type": "Integration",
+      "bypass_mode": "always"
+    }
+  ]
+}

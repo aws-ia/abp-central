@@ -1,0 +1,32 @@
+{
+  "_comment": "What repo-check.sh requires of a module repo. Keep in step with the org module rulesets and the platform's security canary, which checks the same rules. Only rules from the org's own rulesets count; `org` names that org.",
+  "org": "aws-ia",
+  "tier": "protected",
+  "main": {
+    "code_owner_review": true,
+    "min_approvals": 1,
+    "status_checks": [
+      "static-tests / Static Tests",
+      "functional-tests / Functional Tests"
+    ],
+    "rule_types": [
+      "deletion",
+      "non_fast_forward"
+    ],
+    "paths_unless_public": [
+      ".github/**/*",
+      ".github/CODEOWNERS",
+      "CODEOWNERS",
+      "docs/CODEOWNERS"
+    ]
+  },
+  "feature_branch_probe": "abp-canary-feature-probe",
+  "feature_branch_rule_types": [
+    "creation"
+  ],
+  "tag_rule_types": [
+    "creation",
+    "update",
+    "deletion"
+  ]
+}

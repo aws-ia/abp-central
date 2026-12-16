@@ -1,0 +1,36 @@
+name: "app-token-scope fixture: planted defects"
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tokens:
+    runs-on: ubuntu-latest
+    steps:
+      - name: FAIL org-wide, no ignore
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ secrets.A }}
+          private-key: ${{ secrets.B }}
+          owner: ${{ github.repository_owner }}
+          permission-contents: read
+      - name: FAIL repo-scoped but no permission-*
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ secrets.A }}
+          private-key: ${{ secrets.B }}
+          repositories: some-module
+      - name: FAIL owner with an empty repositories list
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ secrets.A }}
+          private-key: ${{ secrets.B }}
+          owner: ${{ github.repository_owner }}
+          repositories: ""
+          permission-contents: read
+      - name: FAIL org-wide, ignore without a reason
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2 # zizmor: ignore[github-app]
+        with:
+          app-id: ${{ secrets.A }}
+          private-key: ${{ secrets.B }}
+          owner: ${{ github.repository_owner }} # zizmor: ignore[github-app]

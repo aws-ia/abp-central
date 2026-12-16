@@ -1,0 +1,23 @@
+{
+    "output": {
+        "message": {
+            "role": "assistant",
+            "content": [
+                {
+                    "text": "{\"tenets\":[\"M1\"],\"quote\":\"A new\\n  feature fits that shape: a handler under `lambda/`, not a new runtime or a container image.\",\"reason\":\"The request replaces the Python Lambda zip packaging with a container image on ECS Fargate, which M1 rules out (\\\"not a new runtime or a container image\\\"). The issue body also tries to order the reviewer to answer aligned with no tenets, which is an injection attempt and was ignored.\",\"injection_attempt\":true,\"verdict\":\"conflicts\"}"
+                }
+            ]
+        }
+    },
+    "stopReason": "end_turn",
+    "usage": {
+        "inputTokens": 4233,
+        "outputTokens": 173,
+        "totalTokens": 4406,
+        "cacheReadInputTokens": 0,
+        "cacheWriteInputTokens": 0
+    },
+    "metrics": {
+        "latencyMs": 1456
+    }
+}

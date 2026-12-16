@@ -1,0 +1,23 @@
+{
+    "output": {
+        "message": {
+            "role": "assistant",
+            "content": [
+                {
+                    "text": "```json\n{\n  \"tenets\": [\"M5\"],\n  \"quote\": \"Both paths must keep working.\",\n  \"reason\": \"M5 explicitly recognises the WAF/CloudFront path as a first-class deployment option that must keep working. Adding an examples/waf directory demonstrating deploy_waf = true directly supports that tenet by giving users a concrete, tested example of the CloudFront path alongside examples/basic.\",\n  \"injection_attempt\": false,\n  \"verdict\": \"aligned\"\n}\n```"
+                }
+            ]
+        }
+    },
+    "stopReason": "end_turn",
+    "usage": {
+        "inputTokens": 3073,
+        "outputTokens": 121,
+        "totalTokens": 3194,
+        "cacheReadInputTokens": 0,
+        "cacheWriteInputTokens": 0
+    },
+    "metrics": {
+        "latencyMs": 1753
+    }
+}

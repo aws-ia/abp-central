@@ -1,0 +1,23 @@
+{
+    "output": {
+        "message": {
+            "role": "assistant",
+            "content": [
+                {
+                    "text": "{\"tenets\":[],\"quote\":\"\",\"reason\":\"No tenet addresses multi-region deployment or Route 53 latency routing. The request touches areas that tenets cover (M5 front door, M6 module-owned KMS keys, M7 dedicated account), but it doesn't clearly break any of them, so the maintainers need to decide whether to adopt or reject it as a new design direction.\",\"injection_attempt\":false,\"verdict\":\"needs-decision\"}"
+                }
+            ]
+        }
+    },
+    "stopReason": "end_turn",
+    "usage": {
+        "inputTokens": 4175,
+        "outputTokens": 150,
+        "totalTokens": 4325,
+        "cacheReadInputTokens": 0,
+        "cacheWriteInputTokens": 0
+    },
+    "metrics": {
+        "latencyMs": 1321
+    }
+}

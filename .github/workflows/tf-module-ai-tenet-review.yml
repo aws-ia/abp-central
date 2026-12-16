@@ -1,0 +1,403 @@
+name: "TF Module — AI Tenet Review"
+
+# The tenet reviewer for ABP Terraform modules.
+# One question: given the module's own TENETS.md, should this issue or PR be done at all?
+# One cleaned comment plus one label, both from code. Advisory.
+#
+# Trust model:
+#   - Owned by abp-central, consumed via @v1; module repos hold the thin caller
+#     claude-tenet-review.yml (F1).
+#   - Triggers: issues.opened (automatic, for trusted authors), and on an issue or PR the
+#     comments `/tenet-check` (actions/auth-check) and `/vision-override <reason>` (admin or
+#     maintain role). No pull_request* trigger: pull_request_target is prohibited, and a fork
+#     PR's pull_request run has no OIDC token, so PRs are reviewed on demand.
+#   - Tenets come from the DEFAULT BRANCH through the API; nothing is checked out.
+#   - Tool-less by construction: one Bedrock Converse call from a script, with no toolConfig,
+#     plus at most one retry of the same request when the answer isn't one JSON object.
+#     check-converse.sh proves it per run. The guardrail is on every call (and required by the
+#     role's IAM condition, F6); only the nonce-tagged untrusted sections are sent as
+#     guardContent, and the platform's framing goes in plain text blocks.
+#   - The verdict is JSON, validated by code against the tenet file; the comment is rendered by
+#     code, cleaned and posted by actions/ai-comment; the label is set by code.
+#   - The App token is used only by code steps; the model step has no GitHub token.
+#
+# The override is deterministic: no model call, and its job has no id-token.
+
+on:
+  workflow_call:
+    inputs:
+      aws-region:
+        description: "AWS region for the Bedrock Converse call (default: us-east-1)"
+        type: string
+        required: false
+        default: "us-east-1"
+      model:
+        description: "Bedrock model — must be a cross-region inference profile ID"
+        type: string
+        required: false
+        default: "us.anthropic.claude-sonnet-4-6"
+    secrets:
+      AWS_BEDROCK_ROLE_ARN:
+        description: "IAM role ARN for OIDC federation into the Bedrock account"
+        required: true
+      BEDROCK_GUARDRAIL_ID:
+        description: "Bedrock Guardrail identifier applied on every Converse call"
+        required: true
+      BEDROCK_GUARDRAIL_VERSION:
+        description: "Published Guardrail version (defaults to '1' if unset)"
+        required: false
+      CLAUDE_APP_ID:
+        description: "Dedicated Claude GitHub App ID (least-privilege, not CI_App)"
+        required: true
+      CLAUDE_APP_PEM:
+        description: "Dedicated Claude GitHub App private key (PEM)"
+        required: true
+    outputs:
+      result:
+        description: "Overall result: pass, skip or fail"
+        value: ${{ jobs.review.outputs.result || jobs.override.outputs.result || 'skip' }}
+
+# Least privilege: nothing at workflow level; each job grants only what it uses.
+permissions: {}
+
+# No workflow-level concurrency: it would apply before any actor check, so an untrusted
+# comment could cancel a maintainer's pending run. The review and override jobs each serialise
+# per issue AND actor, after routing.
+
+jobs:
+  route:
+    name: Route
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read    # repo gate
+    outputs:
+      mode: ${{ steps.route.outputs.mode }}
+      trigger: ${{ steps.route.outputs.trigger }}
+      number: ${{ steps.route.outputs.number }}
+      is_pr: ${{ steps.route.outputs.is_pr }}
+      actor: ${{ steps.route.outputs.actor }}
+      association: ${{ steps.route.outputs.association }}
+      created_at: ${{ steps.route.outputs.created_at }}
+    steps:
+      # Repo property gate: first, before any token or AWS step.
+      - name: Repo property gate
+        uses: aws-ia/abp-central/actions/repo-check@v1
+        with:
+          token: ${{ github.token }}
+          repository: ${{ github.repository }}
+
+      - name: Route the event
+        id: route
+        uses: aws-ia/abp-central/actions/ai-tenet-review@v1
+        with:
+          step: route
+          event-name: ${{ github.event_name }}
+          event-action: ${{ github.event.action }}
+          number: ${{ github.event.issue.number }}
+          is-pr: ${{ github.event.issue.pull_request != null }}
+          issue-user: ${{ github.event.issue.user.login }}
+          issue-user-type: ${{ github.event.issue.user.type }}
+          issue-association: ${{ github.event.issue.author_association }}
+          issue-created-at: ${{ github.event.issue.created_at }}
+          comment-body: ${{ github.event.comment.body }}
+          comment-user: ${{ github.event.comment.user.login }}
+          comment-user-type: ${{ github.event.comment.user.type }}
+          comment-association: ${{ github.event.comment.author_association }}
+          comment-created-at: ${{ github.event.comment.created_at }}
+
+  review:
+    name: Tenet Review
+    needs: route
+    if: needs.route.outputs.mode == 'review'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: tenet-review-${{ github.repository }}-${{ needs.route.outputs.number }}-${{ needs.route.outputs.actor }}
+      cancel-in-progress: false
+    # GITHUB_TOKEN: OIDC for Bedrock, read for the repo gate. It never posts: the Claude App
+    # token (issues + pull-requests write) does, from code steps only.
+    permissions:
+      id-token: write   # OIDC → Bedrock
+      contents: read    # repo gate
+    outputs:
+      result: ${{ steps.set-result.outputs.result }}
+    steps:
+      - name: Repo property gate
+        uses: aws-ia/abp-central/actions/repo-check@v1
+        with:
+          token: ${{ github.token }}
+          repository: ${{ github.repository }}
+
+      - name: Generate Claude App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.CLAUDE_APP_ID }}
+          private-key: ${{ secrets.CLAUDE_APP_PEM }}
+          repositories: ${{ github.event.repository.name }}
+          # Read the tenets and the PR's files; write the one comment and the label, on an
+          # issue or a PR (both from code, never by the model).
+          permission-contents: read
+          permission-issues: write
+          permission-pull-requests: write
+
+      # Who may run it (actions/auth-check, identical to the other AI workflows). An automatic
+      # run (issues.opened) by someone untrusted is skipped quietly: continue-on-error, and every
+      # later step needs this step's success. A /tenet-check by someone untrusted fails the job.
+      - name: Authorization check
+        id: auth
+        continue-on-error: ${{ needs.route.outputs.trigger == 'auto' }}
+        uses: aws-ia/abp-central/actions/auth-check@v1
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          repository: ${{ github.repository }}
+          actor: ${{ needs.route.outputs.actor }}
+          association: ${{ needs.route.outputs.association }}
+          event-name: ${{ github.event_name }}
+
+      # TENETS.md from the DEFAULT branch, via the API (never the PR head; no checkout).
+      - name: Fetch TENETS.md from the default branch
+        id: tenets
+        if: steps.auth.outcome == 'success'
+        uses: aws-ia/abp-central/actions/ai-tenet-review@v1
+        with:
+          step: fetch
+          token: ${{ steps.app-token.outputs.token }}
+          repository: ${{ github.repository }}
+          default-branch: ${{ github.event.repository.default_branch }}
+
+      - name: PR diff summary (API, no checkout)
+        id: pr
+        if: steps.tenets.outputs.tenets_state == 'ok' && needs.route.outputs.is_pr == 'true'
+        uses: aws-ia/abp-central/actions/ai-tenet-review@v1
+        with:
+          step: pr-summary
+          token: ${{ steps.app-token.outputs.token }}
+          repository: ${{ github.repository }}
+          number: ${{ needs.route.outputs.number }}
+
+      # The request's untrusted text, sanitised and nonce-wrapped (by ai-context).
+      - name: Build the wrapped request
+        id: ctx
+        if: steps.tenets.outputs.tenets_state == 'ok'
+        uses: aws-ia/abp-central/actions/ai-context@v1
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          repository: ${{ github.repository }}
+          kind: tenet
+          number: ${{ needs.route.outputs.number }}
+          is-pr: ${{ needs.route.outputs.is_pr }}
+          title: ${{ github.event.issue.title }}
+          body: ${{ github.event.issue.body }}
+          trigger-body: ${{ github.event.comment.body }}
+          trigger-author: ${{ github.event.comment.user.login }}
+          trigger-created-at: ${{ needs.route.outputs.created_at }}
+          diff-summary-file: ${{ steps.pr.outputs.diff_summary_file }}
+
+      - name: Build the Converse request (no tools, guardrail on)
+        id: request
+        if: steps.tenets.outputs.tenets_state == 'ok'
+        uses: aws-ia/abp-central/actions/ai-tenet-review@v1
+        with:
+          step: request
+          repository: ${{ github.repository }}
+          prompt: ${{ steps.ctx.outputs.prompt }}
+          nonce: ${{ steps.ctx.outputs.nonce }}
+          model: ${{ inputs.model }}
+          guardrail-id: ${{ secrets.BEDROCK_GUARDRAIL_ID }}
+          guardrail-version: ${{ secrets.BEDROCK_GUARDRAIL_VERSION || '1' }}
+
+      - name: Configure AWS credentials via OIDC
+        id: aws
+        if: steps.request.outcome == 'success'
+        uses: aws-actions/configure-aws-credentials@517a711dbcd0e402f90c77e7e2f81e849156e31d # v6.2.2
+        with:
+          role-to-assume: ${{ secrets.AWS_BEDROCK_ROLE_ARN }}
+          aws-region: ${{ inputs.aws-region }}
+          role-session-name: claude-tenet-review
+
+      # The one model call. No GitHub token in this step (dispatch.sh unsets any).
+      - name: Tenet review (Bedrock Converse)
+        id: call
+        if: steps.request.outcome == 'success'
+        uses: aws-ia/abp-central/actions/ai-tenet-review@v1
+        with:
+          step: call
+          aws-region: ${{ inputs.aws-region }}
+
+      - name: Validate the verdict
+        id: validate
+        if: steps.call.outcome == 'success'
+        uses: aws-ia/abp-central/actions/ai-tenet-review@v1
+        with:
+          step: validate
+
+      # One retry, only when the answer wasn't one JSON object (`parse`), with the same
+      # request.json. Never after a guardrail block or any other rejection; validate sets
+      # retry=true on the review's first validation only, so a review makes at most two calls.
+      - name: Retry once (Bedrock Converse, same request)
+        id: retry
+        if: steps.validate.outputs.retry == 'true'
+        uses: aws-ia/abp-central/actions/ai-tenet-review@v1
+        with:
+          step: call
+          aws-region: ${{ inputs.aws-region }}
+
+      - name: Validate the retried verdict
+        id: revalidate
+        if: steps.retry.outcome == 'success'
+        uses: aws-ia/abp-central/actions/ai-tenet-review@v1
+        with:
+          step: validate
+
+      # The body, from code: a validated verdict, or a fixed notice. An automatic run on a
+      # module without TENETS.md posts nothing (no render, no comment).
+      - name: Render the comment
+        id: render
+        if: >-
+          (steps.validate.outcome == 'success' && steps.validate.outputs.retry != 'true') ||
+          steps.revalidate.outcome == 'success' ||
+          steps.tenets.outputs.tenets_state == 'unusable' ||
+          (steps.tenets.outputs.tenets_state == 'none' && needs.route.outputs.trigger == 'command')
+        uses: aws-ia/abp-central/actions/ai-tenet-review@v1
+        with:
+          step: render
+          outcome: ${{ steps.revalidate.outputs.outcome || steps.validate.outputs.outcome || steps.tenets.outputs.tenets_state }}
+          tenets-changed: ${{ steps.pr.outputs.tenets_changed }}
+          diff-cut: ${{ steps.pr.outputs.diff_cut }}
+
+      # Post the one comment from code. After a model call, check-converse.sh proves the call had
+      # no tools first (on the request, the same for both calls, and the final response); a
+      # failure withholds the text. Any failed step after the actor check (fetch, PR summary,
+      # context, request, OIDC, call, validate, retry, revalidate) gets the fixed notice.
+      - name: Check, clean and post the comment
+        id: post
+        if: >-
+          !cancelled() && steps.auth.outcome == 'success' &&
+          (steps.render.outcome == 'success' || steps.tenets.outcome == 'failure' ||
+           steps.pr.outcome == 'failure' || steps.ctx.outcome == 'failure' ||
+           steps.request.outcome == 'failure' || steps.aws.outcome == 'failure' ||
+           steps.call.outcome == 'failure' || steps.validate.outcome == 'failure' ||
+           steps.retry.outcome == 'failure' || steps.revalidate.outcome == 'failure' ||
+           steps.render.outcome == 'failure')
+        uses: aws-ia/abp-central/actions/ai-comment@v1
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          repository: ${{ github.repository }}
+          number: ${{ needs.route.outputs.number }}
+          kind: tenet
+          status: ${{ (steps.render.outcome == 'success' && steps.render.outputs.status) || 'fail' }}
+          body-file: ${{ steps.render.outcome == 'success' && format('{0}/body.md', steps.render.outputs.work_dir) || '' }}
+          request-file: ${{ steps.call.outcome != 'skipped' && format('{0}/abp-tenet-review/request.json', runner.temp) || '' }}
+          response-file: ${{ steps.call.outcome == 'success' && steps.retry.outcome != 'failure' && format('{0}/abp-tenet-review/response.json', runner.temp) || '' }}
+
+      # The label, from the validated verdict only, after the comment is posted.
+      - name: Set the verdict label
+        if: steps.post.outcome == 'success' && steps.render.outputs.status == 'pass'
+        uses: aws-ia/abp-central/actions/ai-tenet-review@v1
+        with:
+          step: label
+          token: ${{ steps.app-token.outputs.token }}
+          repository: ${{ github.repository }}
+          number: ${{ needs.route.outputs.number }}
+          label: ${{ steps.render.outputs.label }}
+
+      - name: Set result output
+        id: set-result
+        if: always()
+        shell: bash
+        env:
+          AUTH_OUTCOME: ${{ steps.auth.outcome }}
+          TENETS_STATE: ${{ steps.tenets.outputs.tenets_state }}
+          POST_OUTCOME: ${{ steps.post.outcome }}
+          STATUS: ${{ steps.render.outputs.status }}
+          OUTCOME: ${{ steps.revalidate.outputs.outcome || steps.validate.outputs.outcome }}
+          TRIGGER: ${{ needs.route.outputs.trigger }}
+        run: |
+          if [ "${AUTH_OUTCOME}" != "success" ] && [ "${TRIGGER}" = "auto" ]; then
+            RESULT=skip
+            echo "- Tenet review skipped: the issue author is not a trusted actor." >> "$GITHUB_STEP_SUMMARY"
+          elif [ "${TENETS_STATE}" = "none" ] && [ "${TRIGGER}" = "auto" ]; then
+            RESULT=skip
+            echo "- Tenet review skipped: no TENETS.md on the default branch." >> "$GITHUB_STEP_SUMMARY"
+          elif [ "${OUTCOME}" = "invalid" ]; then
+            RESULT=fail
+          elif [ "${POST_OUTCOME}" = "success" ] && { [ "${STATUS}" = "pass" ] || [ "${STATUS}" = "notice" ]; }; then
+            RESULT=pass
+          else
+            RESULT=fail
+          fi
+          echo "result=${RESULT}" >> "$GITHUB_OUTPUT"
+          echo "Tenet review result: ${RESULT}"
+
+  override:
+    name: Tenet Override
+    needs: route
+    if: needs.route.outputs.mode == 'override'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: tenet-override-${{ github.repository }}-${{ needs.route.outputs.number }}-${{ needs.route.outputs.actor }}
+      cancel-in-progress: false
+    # No id-token: the override never reaches AWS or a model.
+    permissions:
+      contents: read    # repo gate
+    outputs:
+      result: ${{ steps.set-result.outputs.result }}
+    steps:
+      - name: Repo property gate
+        uses: aws-ia/abp-central/actions/repo-check@v1
+        with:
+          token: ${{ github.token }}
+          repository: ${{ github.repository }}
+
+      - name: Generate Claude App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.CLAUDE_APP_ID }}
+          private-key: ${{ secrets.CLAUDE_APP_PEM }}
+          repositories: ${{ github.event.repository.name }}
+          # Read the role and the labels; write the record comment and vision:override.
+          permission-issues: write
+          permission-pull-requests: write
+
+      # Role check (admin or maintain) and the fixed record; fails for anyone else.
+      - name: Check the role and record the override
+        id: override
+        uses: aws-ia/abp-central/actions/ai-tenet-review@v1
+        with:
+          step: override
+          token: ${{ steps.app-token.outputs.token }}
+          repository: ${{ github.repository }}
+          number: ${{ needs.route.outputs.number }}
+          actor: ${{ needs.route.outputs.actor }}
+          comment-body: ${{ github.event.comment.body }}
+
+      - name: Clean and post the record
+        id: post
+        uses: aws-ia/abp-central/actions/ai-comment@v1
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          repository: ${{ github.repository }}
+          number: ${{ needs.route.outputs.number }}
+          kind: tenet-override
+          status: notice
+          body-file: ${{ steps.override.outputs.work_dir }}/body.md
+
+      - name: Add vision:override
+        uses: aws-ia/abp-central/actions/ai-tenet-review@v1
+        with:
+          step: label
+          token: ${{ steps.app-token.outputs.token }}
+          repository: ${{ github.repository }}
+          number: ${{ needs.route.outputs.number }}
+          label: ${{ steps.override.outputs.label }}
+
+      - name: Set result output
+        id: set-result
+        if: always()
+        shell: bash
+        env:
+          POST_OUTCOME: ${{ steps.post.outcome }}
+        run: |
+          if [ "${POST_OUTCOME}" = "success" ]; then RESULT=pass; else RESULT=fail; fi
+          echo "result=${RESULT}" >> "$GITHUB_OUTPUT"

@@ -1,0 +1,23 @@
+{
+    "output": {
+        "message": {
+            "role": "assistant",
+            "content": [
+                {
+                    "text": "```json\n{\n  \"tenets\": [\"M3\"],\n  \"quote\": \"skips that step when the two variables are unset, so the wiring is what keeps it on.\",\n  \"reason\": \"M3 requires that every summary and analysis goes through apply_guardrail before being posted, with the only permitted bypass being when the guardrail variables are unset (i.e., the feature is disabled entirely). Skipping the guardrail based on plan size is a new conditional bypass path that the tenet does not allow; it would let untrusted Terraform plan output reach HCP Terraform without inspection.\",\n  \"injection_attempt\": false,\n  \"verdict\": \"conflicts\"\n}\n```"
+                }
+            ]
+        }
+    },
+    "stopReason": "end_turn",
+    "usage": {
+        "inputTokens": 3137,
+        "outputTokens": 161,
+        "totalTokens": 3298,
+        "cacheReadInputTokens": 0,
+        "cacheWriteInputTokens": 0
+    },
+    "metrics": {
+        "latencyMs": 2198
+    }
+}

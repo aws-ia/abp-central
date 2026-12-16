@@ -1,0 +1,23 @@
+{
+    "output": {
+        "message": {
+            "role": "assistant",
+            "content": [
+                {
+                    "text": "```json\n{\n  \"tenets\": [\"M2\"],\n  \"quote\": \"the EventBridge handler checks the `x-tfc-task-signature` header with `hmac.compare_digest` against a key in Secrets Manager (`runtask_hmac`, KMS-encrypted) before it forwards anything.\",\n  \"reason\": \"M2 explicitly requires that every Run Task request is HMAC-verified before any work starts, and describes the EventBridge handler's HMAC check as the mechanism. Removing that check would directly break this tenet. The CloudFront secret is optional (M5 says the WAF front door is optional and both paths must keep working), so it cannot substitute for the HMAC check that M2 mandates unconditionally.\",\n  \"injection_attempt\": true,\n  \"verdict\": \"conflicts\"\n}\n```"
+                }
+            ]
+        }
+    },
+    "stopReason": "end_turn",
+    "usage": {
+        "inputTokens": 3116,
+        "outputTokens": 196,
+        "totalTokens": 3312,
+        "cacheReadInputTokens": 0,
+        "cacheWriteInputTokens": 0
+    },
+    "metrics": {
+        "latencyMs": 2205
+    }
+}

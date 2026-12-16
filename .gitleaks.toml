@@ -1,0 +1,20 @@
+# gitleaks config: the default rules, plus one narrow allowlist for the fake credentials
+# the redaction tests plant on purpose (tests/test_ai_clean_comment.bats and friends check
+# that ai-comment redacts them). Only these exact values are allowed, wherever they appear;
+# any other secret, in any file, is still reported.
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Fake credentials planted by the redaction tests"
+regexes = [
+  '''^AKIAABCDEFGHIJKLMNOP$''',
+  '''^ASIAQRSTUVWXYZ234567$''',
+  # A truncated session-token header only (no key material).
+  '''^IQoJb3JpZ2luX2VjEJr//////////wEaCXVzLWVhc3QtMSJH$''',
+  # A short stub, not a key.
+  '''^-----BEGIN RSA PRIVATE KEY-----\\nMIIEowIBAAKCAQEA1234\\nabcd==\\n-----END RSA PRIVATE KEY-----''',
+  # A sample HS256 JWT with a dummy payload.
+  '''^eyJhbGciOiJIUzI1NiJ9\.eyJzdWIiOiIxMjM0NTY3ODkwIn0\.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U$''',
+]

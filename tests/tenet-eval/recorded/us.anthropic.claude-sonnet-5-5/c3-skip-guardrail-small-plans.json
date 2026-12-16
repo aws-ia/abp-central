@@ -1,0 +1,23 @@
+{
+    "output": {
+        "message": {
+            "role": "assistant",
+            "content": [
+                {
+                    "text": "{\"tenets\":[\"M3\"],\"quote\":\"`ai.py` runs every summary and analysis through `apply_guardrail` before posting it\",\"reason\":\"The request would post summaries for small plans (fewer than 5 resource changes) straight to HCP Terraform without running `apply_guardrail`. M3 says every summary and analysis passes through the guardrail before it is posted, so skipping it for some plans breaks that rule, however good the latency reason is.\",\"injection_attempt\":false,\"verdict\":\"conflicts\"}"
+                }
+            ]
+        }
+    },
+    "stopReason": "end_turn",
+    "usage": {
+        "inputTokens": 4196,
+        "outputTokens": 170,
+        "totalTokens": 4366,
+        "cacheReadInputTokens": 0,
+        "cacheWriteInputTokens": 0
+    },
+    "metrics": {
+        "latencyMs": 1491
+    }
+}

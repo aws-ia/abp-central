@@ -1,0 +1,61 @@
+name: "AI Workflow Comment (checked, cleaned, posted by code)"
+description: "Checks Claude's run-time tool list, cleans its final text (mentions, secrets, length) and posts the one comment. Claude itself has no posting tool."
+
+# A composite action, not a script under .github/scripts/: the AI workflows are reusable
+# workflows that run in the CALLER's workspace, where abp-central's files don't exist. GitHub
+# downloads an action's own directory, so the scripts travel with it.
+# Logic: ai-comment.sh, check-tools.sh (Claude), check-converse.sh (tenet reviewer), clean-comment.sh.
+# Tests: tests/test_ai_clean_comment.bats, tests/test_ai_tool_allowlist.bats.
+#
+
+inputs:
+  token:
+    description: "Claude App token with the comment scope (pull-requests or issues: write)"
+    required: true
+  repository:
+    description: "owner/repo (github.repository)"
+    required: true
+  number:
+    description: "Issue or PR number to comment on"
+    required: true
+  kind:
+    description: "review, triage, tenet or tenet-override (selects the fixed header)"
+    required: true
+  execution-file:
+    description: "claude-code-action's execution_file output"
+    required: false
+    default: ""
+  status:
+    description: "Honest result: pass or fail (review/triage); pass, notice or fail (tenet kinds)"
+    required: true
+  body-file:
+    description: "tenet kinds only: the code-rendered comment body (cleaned before posting)"
+    required: false
+    default: ""
+  request-file:
+    description: "tenet only: the Converse request, for check-converse.sh (empty = no model call)"
+    required: false
+    default: ""
+  response-file:
+    description: "tenet only: the Converse response, for check-converse.sh"
+    required: false
+    default: ""
+
+runs:
+  using: "composite"
+  steps:
+    - shell: bash
+      # Inputs pass through env, never inline ${{ }} in the script (zizmor template-injection).
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        REPO: ${{ inputs.repository }}
+        NUMBER: ${{ inputs.number }}
+        KIND: ${{ inputs.kind }}
+        EXECUTION_FILE: ${{ inputs.execution-file }}
+        STATUS: ${{ inputs.status }}
+        BODY_FILE: ${{ inputs.body-file }}
+        REQUEST_FILE: ${{ inputs.request-file }}
+        RESPONSE_FILE: ${{ inputs.response-file }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: bash "${ACTION_PATH}/ai-comment.sh"

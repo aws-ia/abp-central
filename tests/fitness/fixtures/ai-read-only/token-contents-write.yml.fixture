@@ -1,0 +1,20 @@
+name: "AI review (fixture: App token asks for contents write)"
+on:
+  workflow_call:
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  ai-review:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate Claude App token
+        id: app-token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ secrets.CLAUDE_APP_ID }}
+          private-key: ${{ secrets.CLAUDE_APP_PEM }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Claude
+        uses: anthropics/claude-code-action@700e7f8316990de46bed556429765647af760efc # v1.0.176

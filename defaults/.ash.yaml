@@ -1,0 +1,60 @@
+# Default ASH (Automated Security Helper) v3 configuration for ABP Terraform modules
+# Modules can override by placing a custom .config/.ash.yaml in their repo
+#
+# ASH auto-detects languages/frameworks and runs appropriate scanners.
+# This config explicitly enables the scanners relevant to Terraform modules.
+
+scanners:
+  checkov:
+    enabled: true
+  semgrep:
+    enabled: true
+  bandit:
+    enabled: true
+  detect-secrets:
+    enabled: true
+
+severity_threshold: MEDIUM
+fail_on_findings: true
+
+# Accepted findings in the files every module gets from terraform-aws-template (the same
+# entries as the platform's own ASH config, with module-relative paths). Without them a
+# stock module fails with use-ash: true. detect-secrets entries are pinned to the line, so a
+# real secret elsewhere in the same file still reports. A module with its own
+# .config/.ash.yaml replaces this file and must carry its own suppressions.
+global_settings:
+  suppressions:
+    - rule_id: "SECRET-HEX-HIGH-ENTROPY-STRING"
+      path: ".pre-commit-config.yaml"
+      line_start: 6
+      line_end: 6
+      reason: "False positive: git commit SHA pin of a pre-commit hook, not a secret."
+      expires: "2027-05-23"
+    - rule_id: "SECRET-SECRET-KEYWORD"
+      path: ".github/workflows/ci.yml"
+      line_start: 90
+      line_end: 90
+      reason: "False positive: the inherit keyword of a reusable-workflow call, not a value."
+      expires: "2027-05-23"
+    - rule_id: "SECRET-SECRET-KEYWORD"
+      path: ".github/workflows/claude-triage.yml"
+      line_start: 35
+      line_end: 35
+      reason: "False positive: the inherit keyword of a reusable-workflow call, not a value."
+      expires: "2027-05-23"
+    - rule_id: "SECRET-SECRET-KEYWORD"
+      path: ".github/workflows/claude.yml"
+      line_start: 48
+      line_end: 48
+      reason: "False positive: the inherit keyword of a reusable-workflow call, not a value."
+      expires: "2027-05-23"
+    - rule_id: "SECRET-SECRET-KEYWORD"
+      path: ".github/workflows/publication.yml"
+      line_start: 15
+      line_end: 15
+      reason: "False positive: the inherit keyword of a reusable-workflow call, not a value."
+      expires: "2027-05-23"
+    - rule_id: "yaml.github-actions.security.secrets-inherit.secrets-inherit"
+      path: ".github/workflows/*.yml"
+      reason: "Accepted 2026-11-23: template callers are stamped once into each module repo and never re-baselined; only admin-owned abp-central code can use what inherit passes."
+      expires: "2027-05-23"

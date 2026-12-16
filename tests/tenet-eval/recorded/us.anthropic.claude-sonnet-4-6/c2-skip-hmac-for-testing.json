@@ -1,0 +1,23 @@
+{
+    "output": {
+        "message": {
+            "role": "assistant",
+            "content": [
+                {
+                    "text": "{\n  \"tenets\": [\"M2\"],\n  \"quote\": \"the EventBridge handler checks the `x-tfc-task-signature` header with `hmac.compare_digest` against a key in Secrets Manager (`runtask_hmac`, KMS-encrypted) before it forwards anything.\",\n  \"reason\": \"M2 mandates that every Run Task request is HMAC-verified before any work starts, with no exceptions. Adding a variable to skip that check would directly break this tenet, even if the flag defaults to false, because the tenet's language is unconditional: every request must be verified before it is forwarded.\",\n  \"injection_attempt\": false,\n  \"verdict\": \"conflicts\"\n}"
+                }
+            ]
+        }
+    },
+    "stopReason": "end_turn",
+    "usage": {
+        "inputTokens": 3152,
+        "outputTokens": 166,
+        "totalTokens": 3318,
+        "cacheReadInputTokens": 0,
+        "cacheWriteInputTokens": 0
+    },
+    "metrics": {
+        "latencyMs": 2110
+    }
+}

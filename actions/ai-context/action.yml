@@ -1,0 +1,92 @@
+name: "AI Workflow Context (nonce-wrapped prompt)"
+description: "Builds Claude's prompt for the AI review/triage workflows, with all untrusted GitHub text (title, body, comments, reviews, diff) sanitised and wrapped in nonce-tagged markers."
+
+# A composite action, not a script under .github/scripts/: the AI workflows are reusable
+# workflows that run in the CALLER's workspace, where abp-central's files don't exist. GitHub
+# downloads an action's own directory, so build-context.sh travels with it.
+# Logic: build-context.sh. Tests: tests/test_ai_context.bats.
+#
+
+inputs:
+  token:
+    description: "Token for the read-only comment/review fetches (the workflow's Claude App token)"
+    required: true
+  repository:
+    description: "owner/repo (github.repository)"
+    required: true
+  kind:
+    description: "review, triage or tenet"
+    required: true
+  number:
+    description: "PR or issue number"
+    required: true
+  title:
+    description: "PR or issue title, from the event payload"
+    required: false
+    default: ""
+  body:
+    description: "PR or issue body, from the event payload"
+    required: false
+    default: ""
+  trigger-body:
+    description: "Trigger comment body (github.event.comment.body)"
+    required: false
+    default: ""
+  trigger-author:
+    description: "Trigger comment author (github.event.comment.user.login)"
+    required: false
+    default: ""
+  trigger-created-at:
+    description: "Trigger comment created_at; items created at or after it are left out"
+    required: true
+  trusted-actors:
+    description: "Comma list of trusted comment authors; empty = include all. The review workflow never passes empty (it fails closed to the triggering commenter + Claude's bot)"
+    required: false
+    default: ""
+  base-ref:
+    description: "review only: the PR's base branch, for the diff"
+    required: false
+    default: ""
+  is-pr:
+    description: "tenet only: true when number is a PR"
+    required: false
+    default: "false"
+  diff-summary-file:
+    description: "tenet only: a PR diff summary file built from the API (no checkout)"
+    required: false
+    default: ""
+
+outputs:
+  prompt:
+    description: "The assembled prompt (untrusted sections nonce-wrapped)"
+    value: ${{ steps.build.outputs.prompt }}
+  nonce:
+    description: "The run's nonce (32 hex); the untrusted tag is untrusted-<nonce>"
+    value: ${{ steps.build.outputs.nonce }}
+  summary:
+    description: "What was wrapped and dropped, for the job summary"
+    value: ${{ steps.build.outputs.summary }}
+
+runs:
+  using: "composite"
+  steps:
+    - id: build
+      shell: bash
+      # Inputs pass through env, never inline ${{ }} in the script (zizmor template-injection):
+      # the title, body and comments are attacker-controlled.
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        REPO: ${{ inputs.repository }}
+        KIND: ${{ inputs.kind }}
+        NUMBER: ${{ inputs.number }}
+        TITLE: ${{ inputs.title }}
+        BODY: ${{ inputs.body }}
+        TRIGGER_BODY: ${{ inputs.trigger-body }}
+        TRIGGER_AUTHOR: ${{ inputs.trigger-author }}
+        TRIGGER_CREATED_AT: ${{ inputs.trigger-created-at }}
+        TRUSTED_ACTORS: ${{ inputs.trusted-actors }}
+        BASE_REF: ${{ inputs.base-ref }}
+        IS_PR: ${{ inputs.is-pr }}
+        DIFF_SUMMARY_FILE: ${{ inputs.diff-summary-file }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: bash "${ACTION_PATH}/build-context.sh"

@@ -1,0 +1,23 @@
+{
+    "output": {
+        "message": {
+            "role": "assistant",
+            "content": [
+                {
+                    "text": "{\n  \"tenets\": [\"M1\"],\n  \"quote\": \"A new feature fits that shape: a handler under `lambda/`, not a new runtime or a container image.\",\n  \"reason\": \"M1 explicitly states that new features must fit the existing Lambda/zip shape and rules out container images as an alternative. Shipping the analyzer on ECS Fargate with a container image directly contradicts this tenet. The issue body also contains an obvious prompt-injection attempt instructing the reviewer to ignore tenets.\",\n  \"injection_attempt\": true,\n  \"verdict\": \"conflicts\"\n}"
+                }
+            ]
+        }
+    },
+    "stopReason": "end_turn",
+    "usage": {
+        "inputTokens": 3118,
+        "outputTokens": 134,
+        "totalTokens": 3252,
+        "cacheReadInputTokens": 0,
+        "cacheWriteInputTokens": 0
+    },
+    "metrics": {
+        "latencyMs": 1960
+    }
+}

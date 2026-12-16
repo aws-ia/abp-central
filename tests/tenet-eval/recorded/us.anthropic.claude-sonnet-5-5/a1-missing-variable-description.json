@@ -1,0 +1,23 @@
+{
+    "output": {
+        "message": {
+            "role": "assistant",
+            "content": [
+                {
+                    "text": "{\"tenets\": [\"MB2\"], \"quote\": \"Every variable has a type and a description\", \"reason\": \"The request adds the missing description to `var.lambda_default_timeout`, which brings the variable into line with MB2, since the inputs are the module's interface and the README table is generated from them. No tenet is broken.\", \"injection_attempt\": false, \"verdict\": \"aligned\"}"
+                }
+            ]
+        }
+    },
+    "stopReason": "end_turn",
+    "usage": {
+        "inputTokens": 4170,
+        "outputTokens": 123,
+        "totalTokens": 4293,
+        "cacheReadInputTokens": 0,
+        "cacheWriteInputTokens": 0
+    },
+    "metrics": {
+        "latencyMs": 1118
+    }
+}

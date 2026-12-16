@@ -1,0 +1,146 @@
+name: Release tag
+run-name: "Release ${{ inputs.tag }} -> ${{ inputs.target || 'head of main' }} (by ${{ github.actor }})"
+
+# The ONLY way to create or move a abp-central release tag.
+# Module roles trust the central workflows at the floating
+# major tag (refs/tags/v1), so moving it decides what code gets credentials in every module
+# account. Two people: an admin dispatches this on main, and a second admin approves the run in
+# the `release` environment (admin team, self-review blocked, main only). Before any credential,
+# scripts/check-release-gate.sh proves the actor, the environment's protection, the tag kind and
+# that the target is on main.
+#
+# The tag ruleset (rulesets/abp-central-tag-protection.json) has ONE bypass actor: the release
+# App. Its key is in hub Secrets Manager; the hub role that can read it trusts only this file at
+# refs/heads/main running in the `release` environment. Every move is a ruleset bypass, which
+# abp-monitor emails.
+#
+# Tags: major (v1, v2) may be created or moved; exact versions (v1.4.0) are created once only.
+
+on:
+  workflow_dispatch:
+    # checkov:skip=CKV_GHA_7: Inputs are a tag name and a commit SHA; check-release-gate.sh refuses any tag that isn't vN or vN.N.N and any SHA that isn't on main, before any credential
+    inputs:
+      tag:
+        description: "Tag: a major tag (v1, v2: created or moved) or an exact version (v1.4.0: created once)"
+        required: true
+        type: string
+      target:
+        description: "Full commit SHA on main (empty = the current head of main)"
+        required: false
+        type: string
+        default: ""
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: release-tag
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Release ${{ inputs.tag }}
+    runs-on: ubuntu-latest
+    # GitHub holds the job here until a second admin approves; only then do the steps run. The
+    # hub role trusts sub = environment:release, so a run that skips this environment gets no
+    # credentials. Don't move the environment to another job.
+    environment: release
+    permissions:
+      id-token: write # assume the hub release role
+      contents: read
+      actions: read # the gate reads the environment's protection rules
+    env:
+      TAG: ${{ inputs.tag }}
+      TARGET: ${{ inputs.target }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check actor, approval, tag and target
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          ENVIRONMENT: release
+          ADMIN_TEAM: ${{ vars.ABP_ADMIN_TEAM }}
+        run: ./scripts/check-release-gate.sh
+
+      - name: Configure AWS credentials via OIDC (hub release role)
+        uses: aws-actions/configure-aws-credentials@517a711dbcd0e402f90c77e7e2f81e849156e31d # v6.2.2
+        with:
+          role-to-assume: ${{ vars.AWS_RELEASE_ROLE_ARN }}
+          aws-region: ${{ vars.RELEASE_AWS_REGION }}
+
+      - name: Retrieve the release App key from Secrets Manager
+        id: pem
+        env:
+          PEM_SECRET_ID: ${{ vars.RELEASE_APP_PEM_SECRET_ID }}
+        run: |
+          PEM=$(aws secretsmanager get-secret-value --secret-id "$PEM_SECRET_ID" \
+            --query 'SecretString' --output text)
+          # Mask EACH line: GitHub's masker is line-oriented.
+          while IFS= read -r line; do
+            [ -n "$line" ] && echo "::add-mask::$line"
+          done <<< "$PEM"
+          {
+            echo "pem<<EOF"
+            echo "$PEM"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      # This repo only, contents: write only: enough to create or move one tag ref.
+      - name: Mint release App token (this repo, contents write)
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ steps.pem.outputs.pem }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+
+      - name: Create or move the tag
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          ACTION: ${{ steps.gate.outputs.action }}
+          SHA: ${{ steps.gate.outputs.sha }}
+        run: |
+          case "$ACTION" in
+            create)
+              gh api -X POST "repos/${REPO}/git/refs" -f "ref=refs/tags/${TAG}" -f "sha=${SHA}" >/dev/null ;;
+            move)
+              # One atomic ref update. Never delete and re-create: every caller breaks in the gap.
+              gh api -X PATCH "repos/${REPO}/git/refs/tags/${TAG}" -f "sha=${SHA}" -F force=true >/dev/null ;;
+            *)
+              echo "::error::Unknown action '${ACTION}' from the gate."; exit 1 ;;
+          esac
+          NOW=$(gh api "repos/${REPO}/git/ref/tags/${TAG}" --jq '.object.sha')
+          if [ "$NOW" != "$SHA" ]; then
+            echo "::error::Tag ${TAG} reads back as ${NOW}, expected ${SHA}."
+            exit 1
+          fi
+
+      - name: Summary
+        if: success()
+        env:
+          ACTION: ${{ steps.gate.outputs.action }}
+          SHA: ${{ steps.gate.outputs.sha }}
+          OLD_SHA: ${{ steps.gate.outputs.old_sha }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          {
+            echo "## Release tag \`${TAG}\`: ${ACTION}"
+            echo ""
+            echo "- Commit: \`${SHA}\`${OLD_SHA:+ (was \`${OLD_SHA}\`)}"
+            echo "- Dispatched by: ${ACTOR}; approved in the \`release\` environment (see the run's deployment review)"
+            echo ""
+            echo "Callers pick up a moved tag on their next **new** run (\`gh run rerun\` keeps the old SHA)."
+          } >> "$GITHUB_STEP_SUMMARY"

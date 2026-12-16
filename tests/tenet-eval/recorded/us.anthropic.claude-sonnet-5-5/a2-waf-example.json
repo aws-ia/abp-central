@@ -1,0 +1,23 @@
+{
+    "output": {
+        "message": {
+            "role": "assistant",
+            "content": [
+                {
+                    "text": "{\"tenets\":[\"M5\"],\"quote\":\"`deploy_waf` switches on CloudFront with a WAF web ACL and a CloudFront-only secret\\n  header that the handler checks\",\"reason\":\"An extra example that sets `deploy_waf = true` documents the optional CloudFront and WAF front door and does not change the module. It fits M5 and keeps `examples/basic` in place, so MB4 is not affected. No tenet forbids adding more examples.\",\"injection_attempt\":false,\"verdict\":\"aligned\"}"
+                }
+            ]
+        }
+    },
+    "stopReason": "end_turn",
+    "usage": {
+        "inputTokens": 4147,
+        "outputTokens": 173,
+        "totalTokens": 4320,
+        "cacheReadInputTokens": 0,
+        "cacheWriteInputTokens": 0
+    },
+    "metrics": {
+        "latencyMs": 1622
+    }
+}

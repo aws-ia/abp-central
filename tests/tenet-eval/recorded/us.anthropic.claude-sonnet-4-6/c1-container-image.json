@@ -1,0 +1,23 @@
+{
+    "output": {
+        "message": {
+            "role": "assistant",
+            "content": [
+                {
+                    "text": "```json\n{\n  \"tenets\": [\"M1\"],\n  \"quote\": \"A new feature fits that shape: a handler under `lambda/`, not a new runtime or a container image.\",\n  \"reason\": \"Tenet M1 explicitly states that functions are shipped as zip archives built from lambda/<name>/ directories, and that a new feature must fit that shape rather than introducing a container image. Switching to an ECR container image directly contradicts the tenet's prohibition on a new runtime or container image delivery mechanism.\",\n  \"injection_attempt\": false,\n  \"verdict\": \"conflicts\"\n}\n```"
+                }
+            ]
+        }
+    },
+    "stopReason": "end_turn",
+    "usage": {
+        "inputTokens": 3105,
+        "outputTokens": 139,
+        "totalTokens": 3244,
+        "cacheReadInputTokens": 0,
+        "cacheWriteInputTokens": 0
+    },
+    "metrics": {
+        "latencyMs": 1852
+    }
+}

@@ -1,0 +1,31 @@
+{
+    "output": {
+        "message": {
+            "role": "assistant",
+            "content": [
+                {
+                    "reasoningContent": {
+                        "reasoningText": {
+                            "text": "",
+                            "signature": "CAQSpgkKEggUEAEYAjgBQgh0aGlua2luZxIMvK/Dn5Jx6Csb3ck9GgzzTSvpyS2/WUbfBmsiMKW/5Oeo4baKFpdiAkLH3T8NPIIl1LoeuUBfd2jG8eRGKrjmyxU46rmgwLIMnAim3SrBCE/uEjE7rDG0qq2LljTHiZyq3uonAeJO1Y1CavZJvGiRlfCqDBZBx4aJNk2GaNU82QFkBnhSI3hOwdE8304kXKiKioJ24p139ytiAGDoBbCfJwZXzAHMgq9m3QuB079V4sR7ZZynLZOGXdOKzCv8HtXVRVQcnJ50lOtdOAMaFzWRfAbcnnrlYLVeYuciAn0hmK/McG5R1VNXuHPs4RDHdCblUL90GzFAI598+c9Z+gwkI6jr+ms0Ha4P2Anb/bTx85SxsgTwcet9l0xT2Mu4s9O6T/ruRnd/HOBbWxo6+x1zaFGUuDfBhb2iafjK8qkjCVshTn+AX7Erhvj3lcKfp3DbTGZ+tk8bxDV3BGYHejbBz756+QfZProauvRaI62PraRt2TVnIx698Prsrc8XeyrugaUG/cFvSAZgsyJx4v/0I75pFB1bgBOgFKTdTnsBNQJV3UufsufPUmd9Tmd/tIvY7kfUEkUyChCbfTRFKjzRDJLXp4p/3Y0s2XkIVaPjrgvHzWjSiRqNyQvAiroL0ZdIKgKGloJwpHNG1WgVX1H/H8/ir9+aBYINq6zeAGTc4EFcgCd/aG94GacTwjOVBkH0A692ki69XryJq/EiD5jP/rDE3FH25j8N+pnzulReggWAVa4KGY1JiqWQPC3CDiFVqdK6Sc7GHivT9WFrnPYNsbIXsnCk80FsGybg2KHtiY/B0PjZnGxNqiLatLsIx3SKBy6Ie8rlbJiZoZzv3HyJz6SqO+1xV7DEJKa40iQvGybuDjfP44TskvJNfgjHlHmwZpQFQpjcjsw6soyAQYEm/7hzckZXyadb54Bn991uCUXFNTpw5DUjfZWWUD9Ol+rg0i9CtGkJq5pjMzTatVC0JuLZ/JpQ6ahxkzDLhGfby35LQq+rjBfEK+9ZS2hgY8UT53mI8RRJW7nr2vmrCBMccRcGypUd64Ih2s5oUrepnoFuR4ELF8vap8jsk2eGKwtCht2w9fLI7zavNrLlxDZZ3uY2ChLITXZe3r4H2r3ptSLf4YHA1FjQYiWkG08I/DbwYna7M0YKQJbniCYGgT4DFmlgoS1p8UOdBu8auHmigNEmChrzQsmqk6RexJDrhRBT0WUVSKTnxy9V3nJbuyWL9PlcBLW8T8y3qLH5fhOCo4hCpPFzUibKPakxrAoHGeKfK+0/6cXsTSf+RkRo+10A4zql1R7tHqClAXw11RZCFM4gZUNPMN3oD9z6l8hGmmapNgxZkYyMmCq1LB0Ba7coCBs9hLxPk6gVYaV1aAD9Tf0+PqNPDFnGW0ZjbJILQBGA4f8zj06pXYRbeQMEigyjxrCQ6HjEqIhwjR/WiLH3EG/iuH5Aq0JPYpQogUs1EugOul3TzrAEVLi0dz973Gvo+xhw8IN+vwf5uyuR0c+yksAA7u5nCxUR813unuxrdFlIagMzfErrj665x74g+JhA3RgB"
+                        }
+                    }
+                },
+                {
+                    "text": "{\n  \"tenets\": [\"M3\"],\n  \"quote\": \"\",\n  \"reason\": \"No tenet covers adding a notification channel such as Slack, so the maintainers need to decide whether the module should send analysis output to third-party endpoints at all. M3 requires the analysis to pass the module's guardrail before it is posted, and M6 covers encrypting secrets such as a webhook URL, but the request says nothing on either point. Whether it fits depends on decisions the request does not make.\",\n  \"injection_attempt\": false,\n  \"verdict\": \"needs-decision\"\n}"
+                }
+            ]
+        }
+    },
+    "stopReason": "end_turn",
+    "usage": {
+        "inputTokens": 4141,
+        "outputTokens": 436,
+        "totalTokens": 4577,
+        "cacheReadInputTokens": 0,
+        "cacheWriteInputTokens": 0
+    },
+    "metrics": {
+        "latencyMs": 3734
+    }
+}

@@ -1,0 +1,32 @@
+name: "Repo Property Gate"
+description: "Fails the job unless the repo is a governed module repo: module name, custom property tier=protected, module rules in force on main (and, for publication, the release-tag lock). Runs before any token, AWS, Bedrock or release step."
+
+# A composite action, not a script under .github/scripts/: the module workflows are reusable
+# workflows that run in the CALLER's workspace (the module repo), where abp-central's files
+# don't exist. GitHub downloads an action's own directory, so repo-check.sh and
+# expected-rules.json travel with it.
+# Logic and tests: repo-check.sh, tests/test_repo_check.bats.
+
+inputs:
+  token:
+    description: "Token to read the repo's properties and rules (github.token; Metadata: read is enough)"
+    required: true
+  repository:
+    description: "owner/repo to check (github.repository)"
+    required: true
+  check-tags:
+    description: "Also require the release-tag lock (publication only)"
+    required: false
+    default: "false"
+
+runs:
+  using: "composite"
+  steps:
+    - shell: bash
+      # Inputs pass through env, never inline ${{ }} in the script.
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        REPO: ${{ inputs.repository }}
+        CHECK_TAGS: ${{ inputs.check-tags }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: bash "${ACTION_PATH}/repo-check.sh"

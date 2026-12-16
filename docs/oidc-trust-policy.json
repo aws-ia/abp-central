@@ -1,0 +1,27 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": {
+        "Federated": "arn:aws:iam::<ACCOUNT_ID>:oidc-provider/token.actions.githubusercontent.com/<ENTERPRISE_SLUG>"
+      },
+      "Action": "sts:AssumeRoleWithWebIdentity",
+      "Condition": {
+        "StringEquals": {
+          "token.actions.githubusercontent.com/<ENTERPRISE_SLUG>:aud": "sts.amazonaws.com",
+          "token.actions.githubusercontent.com/<ENTERPRISE_SLUG>:enterprise_id": "<ENTERPRISE_ID>",
+          "token.actions.githubusercontent.com/<ENTERPRISE_SLUG>:repository_owner_id": "<ORG_ID>",
+          "token.actions.githubusercontent.com/<ENTERPRISE_SLUG>:repository_id": "<REPO_ID>",
+          "token.actions.githubusercontent.com/<ENTERPRISE_SLUG>:repository": "<ORG>/<MODULE_REPO>",
+          "token.actions.githubusercontent.com/<ENTERPRISE_SLUG>:sub": [
+            "repo:<ORG>/<MODULE_REPO>:environment:functional-test",
+            "repo:<ORG>@<ORG_ID>/<MODULE_REPO>@<REPO_ID>:environment:functional-test"
+          ],
+          "token.actions.githubusercontent.com/<ENTERPRISE_SLUG>:environment": "functional-test",
+          "token.actions.githubusercontent.com/<ENTERPRISE_SLUG>:job_workflow_ref": "<ORG>/<CENTRAL_REPO>/.github/workflows/tf-module-functional-tests.yml@refs/tags/v1"
+        }
+      }
+    }
+  ]
+}

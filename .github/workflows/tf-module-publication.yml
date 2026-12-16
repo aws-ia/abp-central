@@ -1,0 +1,451 @@
+name: "TF Module — Publication"
+
+on:
+  workflow_call:
+    outputs:
+      version:
+        description: "Published version string from VERSION file"
+        value: ${{ jobs.publish.outputs.version }}
+
+# Serialize publication runs on the same branch. Releases are irreversible
+# (a tag/release pair, plus a provenance attestation), so we queue rather
+# than cancel — letting a release operation finish cleanly is more important
+# than fast feedback on duplicate pushes. A queued duplicate run will hit
+# the idempotent skip in the publish job (tag_exists=true → no-op).
+concurrency:
+  group: publication-${{ github.ref }}
+  cancel-in-progress: false
+
+# No permissions at workflow level: each job declares its own (validate is read-only;
+# only publish can write contents, mint an OIDC token and attest).
+permissions: {}
+
+jobs:
+  # ──────────────────────────────────────────────────────────────
+  # Job 1: validate — pre-flight checks, no environment gate
+  # ──────────────────────────────────────────────────────────────
+  validate:
+    name: Validate Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag_exists: ${{ steps.tag-check.outputs.tag_exists }}
+    steps:
+      # Repo property gate: first, before any token, AWS,
+      # Bedrock or release step. Fails unless this is a governed module repo (tier=protected,
+      # org module rules in force).
+      - name: Repo property gate
+        uses: aws-ia/abp-central/actions/repo-check@v1
+        with:
+          token: ${{ github.token }}
+          repository: ${{ github.repository }}
+
+      # 0. Reject non-main refs (preflight before any work)
+      # Publication validates VERSION/CHANGELOG against the workflow's ref but
+      # always creates the release tag on main (the checked-out main commit with
+      # the release deploy key, else main's HEAD via `gh release create --target
+      # main`). Running on a non-main ref produces an inconsistent
+      # release where the validation evidence and the tag's commit don't match.
+      # The caller's `branches: [main]` push filter handles the push path; this
+      # guard catches workflow_dispatch on a non-main ref and any future caller
+      # misconfiguration.
+      - name: Reject non-main refs
+        shell: bash
+        run: |
+          if [ "${GITHUB_REF}" != "refs/heads/main" ]; then
+            echo "::error::Publication can only run against main. Got: ${GITHUB_REF}"
+            echo "Validation runs against the workflow's ref, but 'gh release create --target main' always tags main's HEAD. Running on a non-main ref produces inconsistent release evidence."
+            exit 1
+          fi
+          echo "✓ Running on main"
+
+      - name: Checkout module repo
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          # fetch-depth: 0 fetches all history and tags. Don't add a later
+          # `git fetch`: persist-credentials: false drops the token, so it fails
+          # on a private module repo ("could not read Username").
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Read and validate VERSION
+        id: version
+        shell: bash
+        run: |
+          if [ ! -f "VERSION" ]; then
+            echo "::error::VERSION file not found in repository root"
+            echo "ERROR: VERSION file not found in repository root. Create a VERSION file containing a semantic version (e.g., v1.0.0)."
+            echo "status=error" >> "$GITHUB_OUTPUT"
+            echo "error_message=VERSION file not found in repository root. Create a VERSION file containing a semantic version (e.g., v1.0.0)." >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+
+          VERSION=$(tr -d '[:space:]' < VERSION)
+
+          if [ -z "$VERSION" ]; then
+            echo "::error::VERSION file is empty"
+            echo "ERROR: VERSION file is empty. Add a semantic version (e.g., v1.0.0) to the VERSION file."
+            echo "status=error" >> "$GITHUB_OUTPUT"
+            echo "error_message=VERSION file is empty. Add a semantic version (e.g., v1.0.0) to the VERSION file." >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+
+          if [[ ! "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::Invalid version format '${VERSION}'. Expected pattern: v<major>.<minor>.<patch> (e.g., v1.0.0)"
+            echo "ERROR: Invalid version format '${VERSION}'. Expected pattern: v<major>.<minor>.<patch> (e.g., v1.0.0)."
+            echo "status=error" >> "$GITHUB_OUTPUT"
+            echo "error_message=Invalid version format '${VERSION}'. Expected pattern: v<major>.<minor>.<patch> (e.g., v1.0.0)." >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "✓ VERSION file valid: ${VERSION}"
+
+      - name: Check required files
+        shell: bash
+        run: |
+          MISSING=""
+          for FILE in README.md LICENSE CHANGELOG.md main.tf variables.tf outputs.tf; do
+            if [ ! -f "$FILE" ]; then
+              MISSING="${MISSING}  - ${FILE}\n"
+            fi
+          done
+
+          if [ ! -d "examples/basic" ]; then
+            MISSING="${MISSING}  - examples/basic/ (directory)\n"
+          fi
+
+          if [ -n "$MISSING" ]; then
+            echo "::error::Required files missing for Terraform Registry publication"
+            echo "ERROR: The following required files/directories are missing:"
+            echo -e "$MISSING"
+            exit 1
+          fi
+
+          echo "✓ All required files present"
+
+      - name: Check CHANGELOG entry
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          # Escape regex metacharacters in VERSION (the dots in v1.0.0)
+          ESCAPED_VERSION="${VERSION//./\\.}"
+
+          # Match a heading line for this exact version. Accepts:
+          #   ## v1.0.0
+          #   ## [v1.0.0]
+          #   ## [v1.0.0] - 2025-01-15
+          # Rejects mentions in body text and partial matches like v1.0.0-beta.
+          if ! grep -qE "^##[[:space:]]+\[?${ESCAPED_VERSION}\]?([[:space:]]|$)" CHANGELOG.md; then
+            echo "::error::No CHANGELOG entry found for version ${VERSION}"
+            echo "ERROR: No CHANGELOG entry found for version ${VERSION}. Add a section heading like '## [${VERSION}]' to CHANGELOG.md."
+            exit 1
+          fi
+
+          echo "✓ CHANGELOG entry found for ${VERSION}"
+
+      - name: Check version regression
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          LATEST_TAG=$(git tag -l 'v*' | sort -V | tail -1)
+
+          if [ -z "$LATEST_TAG" ]; then
+            echo "No existing tags — first release, skipping regression check"
+            exit 0
+          fi
+
+          HIGHER=$(echo -e "${LATEST_TAG}\n${VERSION}" | sort -V | tail -1)
+
+          if [ "$HIGHER" = "$LATEST_TAG" ] && [ "$VERSION" != "$LATEST_TAG" ]; then
+            echo "::error::Version ${VERSION} is not newer than latest release ${LATEST_TAG}"
+            echo "ERROR: Version ${VERSION} is not newer than the latest release ${LATEST_TAG}. Bump the VERSION file to a higher version."
+            exit 1
+          fi
+
+          if [ "$VERSION" = "$LATEST_TAG" ]; then
+            echo "Version ${VERSION} equals latest tag — will be handled by idempotent skip"
+            exit 0
+          fi
+
+          echo "✓ Version ${VERSION} is newer than ${LATEST_TAG}"
+
+      - name: Check existing git tag
+        id: tag-check
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if git tag -l "$VERSION" | grep -q "^${VERSION}$"; then
+            echo "tag_exists=true" >> "$GITHUB_OUTPUT"
+            echo "Version ${VERSION} already has a git tag"
+          else
+            echo "tag_exists=false" >> "$GITHUB_OUTPUT"
+            echo "No existing tag for ${VERSION}"
+          fi
+
+      - name: Write Validation Job Summary
+        if: always()
+        shell: bash
+        env:
+          JOB_STATUS: ${{ job.status }}
+          VERSION: ${{ steps.version.outputs.version }}
+          VERSION_ERROR: ${{ steps.version.outputs.error_message }}
+          TAG_EXISTS: ${{ steps.tag-check.outputs.tag_exists }}
+        run: |
+          # job.status reflects whether ANY prior step in this job failed. Check it
+          # FIRST — the version/tag outputs below only cover two of the several
+          # validation steps (CHANGELOG, regression, required-files set no outputs),
+          # so inferring success from them alone reports a false ✅ when one of those
+          # steps fails (the job still fails correctly; only this summary lied).
+
+          echo "## Validation Summary" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$JOB_STATUS" != "success" ]; then
+            echo "❌ **Validation failed** — check step logs for details" >> "$GITHUB_STEP_SUMMARY"
+            if [ -n "$VERSION_ERROR" ]; then
+              echo "" >> "$GITHUB_STEP_SUMMARY"
+              echo "${VERSION_ERROR}" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          elif [ "$TAG_EXISTS" = "true" ]; then
+            echo "⏭️ **Version ${VERSION} already published** — publish job will skip release creation" >> "$GITHUB_STEP_SUMMARY"
+          elif [ -n "$VERSION" ]; then
+            echo "✅ **Validation passed for ${VERSION}** — ready for publication approval" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "❌ **Validation failed** — check step logs for details" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  # ──────────────────────────────────────────────────────────────
+  # Job 2: publish — release creation behind environment gate
+  # ──────────────────────────────────────────────────────────────
+  publish:
+    name: Publish Release
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: publication
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      # Repo property gate: first, before any token, AWS,
+      # Bedrock or release step. Fails unless this is a governed module repo (tier=protected,
+      # org module rules in force, release tags locked).
+      - name: Repo property gate
+        uses: aws-ia/abp-central/actions/repo-check@v1
+        with:
+          token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          check-tags: "true"
+
+      - name: Checkout module repo
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          # fetch-depth: 0 fetches all history and tags. Don't add a later
+          # `git fetch`: persist-credentials: false drops the token, so it fails
+          # on a private module repo ("could not read Username").
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Release tags are locked by the `module-release-tags` org ruleset: only a deploy
+      # key may create them (GITHUB_TOKEN can't bypass a ruleset). RELEASE_DEPLOY_KEY is
+      # the module repo's write deploy key, stored as a secret of the `publication`
+      # environment only, so it reaches this job alone: on main, after a second
+      # person's approval. With the key, the tag is pushed over SSH at the validated
+      # commit and the release is created for that existing tag. Without it (a repo
+      # not set up yet), the old GITHUB_TOKEN path runs; once the ruleset is active
+      # it is refused. Setup: the platform runbook, "Fork-only contribution".
+      - name: Create GitHub release
+        id: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_DEPLOY_KEY: ${{ secrets.RELEASE_DEPLOY_KEY }}
+          # github.com's published ed25519 host key (GET /meta, ssh_keys). Pinned, not
+          # ssh-keyscan'd, so the push can't be redirected to another host.
+          GITHUB_HOST_KEY: "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
+          VERSION: ${{ needs.validate.outputs.version }}
+          TAG_EXISTS: ${{ needs.validate.outputs.tag_exists }}
+        run: |
+          if [ "$TAG_EXISTS" = "true" ]; then
+            echo "Version ${VERSION} already published — skipping release creation"
+            echo "skipped=true" >> "$GITHUB_OUTPUT"
+            echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ -n "$RELEASE_DEPLOY_KEY" ]; then
+            KEY_DIR=$(mktemp -d "${RUNNER_TEMP}/release-key.XXXXXX")
+            trap 'rm -rf "$KEY_DIR"' EXIT
+            printf '%s\n' "$RELEASE_DEPLOY_KEY" > "$KEY_DIR/key"
+            chmod 600 "$KEY_DIR/key"
+            printf '%s\n' "$GITHUB_HOST_KEY" > "$KEY_DIR/known_hosts"
+            export GIT_SSH_COMMAND="ssh -i $KEY_DIR/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$KEY_DIR/known_hosts -o StrictHostKeyChecking=yes"
+
+            echo "Pushing tag ${VERSION} at $(git rev-parse HEAD) with the release deploy key..."
+            git tag "$VERSION" HEAD
+            if ! git push "git@github.com:${GITHUB_REPOSITORY}.git" "refs/tags/${VERSION}" 2>/tmp/gh-error.txt; then
+              GH_ERROR=$(cat /tmp/gh-error.txt)
+              echo "::error::Failed to push tag ${VERSION} with the release deploy key"
+              echo "${GH_ERROR}"
+              echo "status=error" >> "$GITHUB_OUTPUT"
+              echo "error_message=Failed to push tag ${VERSION} with the release deploy key (is it a write deploy key on this repo?). ${GH_ERROR}" >> "$GITHUB_OUTPUT"
+              exit 1
+            fi
+            RELEASE_ARGS=(--verify-tag)
+          else
+            echo "::warning::No RELEASE_DEPLOY_KEY in the publication environment: creating the tag with GITHUB_TOKEN. The module-release-tags ruleset refuses this; add the publication environment's RELEASE_DEPLOY_KEY (platform runbook, 'Fork-only contribution')."
+            RELEASE_ARGS=(--target main)
+          fi
+
+          echo "Creating GitHub release ${VERSION}..."
+          if gh release create "$VERSION" "${RELEASE_ARGS[@]}" --generate-notes 2>/tmp/gh-error.txt; then
+            echo "✓ GitHub release ${VERSION} created successfully"
+            echo "skipped=false" >> "$GITHUB_OUTPUT"
+            echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          else
+            GH_EXIT=$?
+            GH_ERROR=$(cat /tmp/gh-error.txt)
+            echo "::error::Failed to create GitHub release for ${VERSION}"
+            echo "ERROR: Failed to create GitHub release for ${VERSION}."
+            echo "${GH_ERROR}"
+            if [ -n "$RELEASE_DEPLOY_KEY" ]; then
+              # The tag is already pushed, so a re-run skips release creation.
+              echo "::error::Tag ${VERSION} is pushed but has no release. A maintainer creates it with: gh release create ${VERSION} --verify-tag --generate-notes (then re-run for the attestation)"
+            fi
+            echo "status=error" >> "$GITHUB_OUTPUT"
+            echo "error_message=Failed to create GitHub release for ${VERSION}. ${GH_ERROR}" >> "$GITHUB_OUTPUT"
+            exit $GH_EXIT
+          fi
+
+      # Attestation is best-effort: signing infrastructure (Sigstore) can have
+      # transient outages. We don't block release creation on signing failures,
+      # but surface them loudly via a warning step + Job Summary entry so they
+      # get re-attempted.
+      #
+      # Recovery path: when re-running after a previous attestation failure,
+      # the release tag already exists (`skipped=true`), so we still need to
+      # download the tarball and attempt attestation. Sigstore allows multiple
+      # attestations on the same artifact and `gh attestation verify` only
+      # needs one — so re-running on an already-signed release is harmless.
+      #
+      # The subject is the auto-generated source tarball at the release tag —
+      # this is what the Terraform Registry pulls, so attesting it is the
+      # right SLSA statement for source-only modules.
+      # The attestation is signed as this run, for this run's github.sha: the commit that
+      # `validate` checked and the `publication` reviewer approved. So the tag must point at
+      # that commit. A tag that already existed (a re-run, or a tag pushed some other way)
+      # may not; then nothing is signed (a tag must not publish a commit that wasn't validated). Read from the API, not the checkout,
+      # so it's the tag as GitHub serves it; annotated tags are dereferenced.
+      - name: Verify the tag points at the validated commit
+        id: verify-tag
+        if: needs.validate.outputs.tag_exists == 'true' || steps.release.outputs.skipped != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          if ! REF=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${VERSION}"); then
+            echo "::error::Can't read tag ${VERSION}; refusing to attest."
+            exit 1
+          fi
+          TYPE=$(jq -r '.object.type // ""' <<<"$REF")
+          TAG_SHA=$(jq -r '.object.sha // ""' <<<"$REF")
+          if [ "$TYPE" = "tag" ]; then
+            if ! TAG_SHA=$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${TAG_SHA}" --jq '.object.sha'); then
+              echo "::error::Can't dereference annotated tag ${VERSION}; refusing to attest."
+              exit 1
+            fi
+          fi
+          if [ -z "$TAG_SHA" ] || [ "$TAG_SHA" != "$GITHUB_SHA" ]; then
+            echo "::error::Tag ${VERSION} points at ${TAG_SHA:-<nothing>}, not the validated commit ${GITHUB_SHA}; refusing to attest."
+            exit 1
+          fi
+          echo "Tag ${VERSION} points at the validated commit ${GITHUB_SHA}."
+
+      - name: Download release tarball for attestation
+        id: download-archive
+        if: needs.validate.outputs.tag_exists == 'true' || steps.release.outputs.skipped != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          gh release download "${VERSION}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --archive=tar.gz \
+            --output /tmp/release-source.tar.gz
+          echo "path=/tmp/release-source.tar.gz" >> "$GITHUB_OUTPUT"
+
+      - name: Attest release provenance
+        id: attest
+        if: steps.download-archive.outcome == 'success'
+        uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
+        continue-on-error: true
+        with:
+          subject-name: ${{ github.repository }}
+          subject-path: ${{ steps.download-archive.outputs.path }}
+
+      - name: Warn if attestation failed
+        if: steps.download-archive.outcome == 'success' && steps.attest.outcome == 'failure'
+        shell: bash
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          echo "::warning::Provenance attestation failed for ${VERSION}. Re-run this workflow to retry attestation."
+
+      - name: Write Job Summary
+        if: always()
+        shell: bash
+        env:
+          GITHUB_SERVER_URL: ${{ github.server_url }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          RELEASE_SKIPPED: ${{ steps.release.outputs.skipped }}
+          RELEASE_ERROR: ${{ steps.release.outputs.error_message }}
+          ATTEST_OUTCOME: ${{ steps.attest.outcome }}
+          VERIFY_OUTCOME: ${{ steps.verify-tag.outcome }}
+          ATTEST_URL: ${{ steps.attest.outputs.attestation-url }}
+        run: |
+          echo "## Publication Summary" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+
+          if [ -n "$RELEASE_ERROR" ]; then
+            echo "❌ **Release Failed** — ${VERSION}" >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "${RELEASE_ERROR}" >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "**Resolution:** Check the \`gh\` CLI error above. Common causes: insufficient permissions, network issues, or GitHub API errors." >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$RELEASE_SKIPPED" = "true" ]; then
+            echo "⏭️ **Version ${VERSION} already published** — release creation skipped" >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "✅ **Released ${VERSION}**" >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "[View release](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${VERSION})" >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          if [ "$VERIFY_OUTCOME" = "failure" ]; then
+            echo "❌ **Not attested:** tag ${VERSION} doesn't point at the validated commit (see the 'Verify the tag' step)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          # Attestation status — runs when a release exists (newly created or pre-existing)
+          if [ "$ATTEST_OUTCOME" = "success" ]; then
+            if [ -n "$ATTEST_URL" ]; then
+              echo "✅ **Provenance attestation** signed via Sigstore — [view attestation](${ATTEST_URL})" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "✅ **Provenance attestation** signed via Sigstore" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          elif [ "$ATTEST_OUTCOME" = "failure" ]; then
+            echo "⚠️ **Provenance attestation failed** — re-run this workflow to retry signing." >> "$GITHUB_STEP_SUMMARY"
+          fi

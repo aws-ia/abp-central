@@ -1,0 +1,745 @@
+name: "TF Module — Static Tests"
+
+on:
+  workflow_call:
+    inputs:
+      terraform-version:
+        description: "Terraform CLI version, pinned so runs are reproducible (default: 1.17.2, latest stable when pinned; the terraform-aws-template callers pass the same)"
+        type: string
+        required: false
+        default: "1.17.2"
+      run-build-step:
+        description: "Run 'make all' before Terraform commands (default: false)"
+        type: boolean
+        required: false
+        default: false
+      use-ash:
+        description: "Run Checkov via ASH (with Semgrep, Bandit, detect-secrets) instead of standalone Checkov. TFLint always runs standalone: ASH has no TFLint scanner (default: false)"
+        type: boolean
+        required: false
+        default: false
+    outputs:
+      result:
+        description: "Overall test result: pass or fail"
+        value: ${{ jobs.static-tests.outputs.result }}
+
+permissions:
+  contents: read
+  # Read only: nothing here calls the PR API (no comments, statuses or reviews). A fork PR's
+  # token is capped at read, and a reusable workflow asking for more fails at startup.
+  pull-requests: read
+
+env:
+  TFLINT_VERSION: "0.53.0"
+  TFLINT_AWS_VERSION: "0.47.0"
+  # >= 3.3.x: 3.2.x caps rustworkx < 0.14, and rustworkx 0.13.2 segfaults under
+  # Python 3.14 (ubuntu-26.04) when building larger resource graphs.
+  CHECKOV_VERSION: "3.3.29"
+  SHELLCHECK_VERSION: "0.10.0"
+  MDL_VERSION: "0.13.0"
+  TERRAFORM_DOCS_VERSION: "0.19.0"
+  # ASH v3, installed from GitHub by commit: the PyPI name "automated-security-helper" is an
+  # unrelated package. Keep it in step with the platform's own ASH scan when you bump it.
+  ASH_VERSION: "v3.8.0"
+  ASH_COMMIT: "f356ca77388a4c58bcf25d904a21121ab8872a66"
+
+jobs:
+  static-tests:
+    name: Static Tests
+    runs-on: ubuntu-latest
+    outputs:
+      result: ${{ steps.set-result.outputs.result }}
+    steps:
+      # Repo property gate: first, before any token, AWS,
+      # Bedrock or release step. Fails unless this is a governed module repo (tier=protected,
+      # org module rules in force).
+      - name: Repo property gate
+        uses: aws-ia/abp-central/actions/repo-check@v1
+        with:
+          token: ${{ github.token }}
+          repository: ${{ github.repository }}
+
+      # 1. Checkout module repo
+      - name: Checkout module repo
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # 2. Resolve tool configurations (fall back to central defaults)
+      # `uses:` cannot take expressions, so the abp-central owner is written literally
+      # (aws-ia, the same value as the policy key in .github/zizmor.yml).
+      - name: Resolve Checkov config
+        id: checkov-config
+        uses: aws-ia/abp-central/actions/config-resolver@v1
+        with:
+          config-file: ".config/.checkov.yml"
+          default-file: ".checkov.yml"
+
+      - name: Resolve tflint config
+        id: tflint-config
+        uses: aws-ia/abp-central/actions/config-resolver@v1
+        with:
+          config-file: ".config/.tflint.hcl"
+          default-file: ".tflint.hcl"
+
+      - name: Resolve mdlrc config
+        id: mdlrc-config
+        uses: aws-ia/abp-central/actions/config-resolver@v1
+        with:
+          config-file: ".config/.mdlrc"
+          default-file: ".mdlrc"
+
+      - name: Resolve terraform-docs config
+        id: tfdocs-config
+        uses: aws-ia/abp-central/actions/config-resolver@v1
+        with:
+          config-file: ".config/.terraform-docs.yaml"
+          default-file: ".terraform-docs.yaml"
+
+      - name: Resolve ASH config
+        if: inputs.use-ash == true
+        id: ash-config
+        uses: aws-ia/abp-central/actions/config-resolver@v1
+        with:
+          config-file: ".config/.ash.yaml"
+          default-file: ".ash.yaml"
+
+      # 3. CODEOWNERS check
+      - name: Run CODEOWNERS check
+        id: codeowners
+        uses: aws-ia/abp-central/actions/codeowners-check@v1
+
+      # 4. Suppression diff check
+      - name: Run suppression diff check
+        id: suppression
+        uses: aws-ia/abp-central/actions/suppression-diff@v1
+
+      - name: Warn on suppression weakening
+        if: steps.suppression.outputs.suppression-weakened == 'true'
+        shell: bash
+        run: |
+          echo "::warning::Security suppressions have been weakened in this PR. See Job Summary for details."
+
+      # 5. Execute optional pre-entrypoint helper (isolated step, no AWS credentials)
+      - name: Check for pre-entrypoint helper
+        id: pre-helper-check
+        shell: bash
+        run: |
+          if [ -f ".config/static_tests/pre-entrypoint-helpers.sh" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "No pre-entrypoint helper found at .config/static_tests/pre-entrypoint-helpers.sh, skipping."
+          fi
+
+      - name: Execute pre-entrypoint helper
+        if: steps.pre-helper-check.outputs.exists == 'true'
+        shell: bash
+        env:
+          AWS_ACCESS_KEY_ID: ""
+          AWS_SECRET_ACCESS_KEY: ""
+          AWS_SESSION_TOKEN: ""
+        run: |
+          echo "::group::Pre-entrypoint helper script"
+          echo "Starting pre-entrypoint helper: .config/static_tests/pre-entrypoint-helpers.sh"
+          chmod +x .config/static_tests/pre-entrypoint-helpers.sh
+          ./.config/static_tests/pre-entrypoint-helpers.sh
+          echo "Completed pre-entrypoint helper: .config/static_tests/pre-entrypoint-helpers.sh"
+          echo "::endgroup::"
+
+      # 6. Optional build step
+      - name: Run build step (make all)
+        if: inputs.run-build-step == true
+        shell: bash
+        run: |
+          echo "::group::Build step"
+          echo "Starting build step: make all"
+          make all
+          echo "Completed build step: make all"
+          echo "::endgroup::"
+
+      # ── Tool Installation ──
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ inputs.terraform-version }}
+          terraform_wrapper: false
+
+      - name: Install TFLint
+        shell: bash
+        run: |
+          curl -sL "https://github.com/terraform-linters/tflint/releases/download/v${TFLINT_VERSION}/tflint_linux_amd64.zip" -o tflint.zip
+          unzip -o tflint.zip -d /usr/local/bin
+          rm tflint.zip
+          tflint --version
+
+          # Pre-download AWS ruleset plugin (avoids tflint --init GitHub API rate limits)
+          PLUGIN_DIR="${HOME}/.tflint.d/plugins/github.com/terraform-linters/tflint-ruleset-aws/${TFLINT_AWS_VERSION}"
+          mkdir -p "${PLUGIN_DIR}"
+          curl -sL "https://github.com/terraform-linters/tflint-ruleset-aws/releases/download/v${TFLINT_AWS_VERSION}/tflint-ruleset-aws_linux_amd64.zip" -o /tmp/tflint-ruleset-aws.zip
+          unzip -o /tmp/tflint-ruleset-aws.zip -d "${PLUGIN_DIR}"
+          rm /tmp/tflint-ruleset-aws.zip
+
+      - name: Install Checkov
+        if: inputs.use-ash != true
+        shell: bash
+        run: |
+          pip install --quiet checkov==${CHECKOV_VERSION}
+          checkov --version
+
+      - name: Install MDL
+        shell: bash
+        run: |
+          sudo gem install mdl -v ${MDL_VERSION} --no-document
+          mdl --version
+
+      - name: Install terraform-docs
+        shell: bash
+        run: |
+          curl -sL "https://github.com/terraform-docs/terraform-docs/releases/download/v${TERRAFORM_DOCS_VERSION}/terraform-docs-v${TERRAFORM_DOCS_VERSION}-linux-amd64.tar.gz" -o terraform-docs.tar.gz
+          tar -xzf terraform-docs.tar.gz terraform-docs
+          mv terraform-docs /usr/local/bin/
+          rm terraform-docs.tar.gz
+          terraform-docs --version
+
+      - name: Install ShellCheck
+        shell: bash
+        run: |
+          curl -sL "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz" -o shellcheck.tar.xz
+          tar -xJf shellcheck.tar.xz shellcheck-v${SHELLCHECK_VERSION}/shellcheck
+          mv shellcheck-v${SHELLCHECK_VERSION}/shellcheck /usr/local/bin/
+          rm -rf shellcheck.tar.xz shellcheck-v${SHELLCHECK_VERSION}
+          shellcheck --version
+
+      - name: Install ASH
+        if: inputs.use-ash == true
+        shell: bash
+        run: |
+          pip install --quiet "git+https://github.com/awslabs/automated-security-helper.git@${ASH_COMMIT}"
+          ash --version
+          echo "ASH ${ASH_VERSION} (${ASH_COMMIT})"
+
+      # ── Tool Execution ──
+
+      - name: Terraform Init
+        id: tf-init
+        shell: bash
+        run: terraform init -backend=false
+
+      - name: Terraform Validate
+        id: tf-validate
+        shell: bash
+        run: terraform validate
+
+      - name: Validate User Agent
+        id: validate-user-agent
+        shell: bash
+        env:
+          REPO_NAME: ${{ github.event.repository.name }}
+          GH_REPOSITORY_OWNER: ${{ github.repository_owner }}
+        run: |
+          # ── Check providers.tf exists ──
+          if [ ! -f "providers.tf" ]; then
+            echo "::error::providers.tf not found"
+            exit 1
+          fi
+
+          # ── Extract user_agent value from provider_meta "aws" block ──
+          # Use sed to extract content between provider_meta "aws" { ... }
+          META_BLOCK=$(sed -n '/provider_meta[[:space:]]*"aws"[[:space:]]*{/,/^[[:space:]]*}/p' providers.tf)
+          if [ -z "$META_BLOCK" ]; then
+            echo "::error::provider_meta \"aws\" block not found in providers.tf"
+            exit 1
+          fi
+
+          USER_AGENT=$(echo "$META_BLOCK" | sed -n 's/.*user_agent[[:space:]]*=[[:space:]]*\["\([^"]*\)".*/\1/p')
+          if [ -z "$USER_AGENT" ]; then
+            echo "::error::user_agent attribute not found in provider_meta block"
+            exit 1
+          fi
+
+          # ── Check VERSION file exists ──
+          if [ ! -f "VERSION" ]; then
+            echo "::error::VERSION file not found"
+            exit 1
+          fi
+
+          # ── Read and trim VERSION content ──
+          VERSION_CONTENT=$(tr -d '[:space:]' < VERSION)
+          if [ -z "$VERSION_CONTENT" ]; then
+            echo "::error::VERSION file is empty"
+            exit 1
+          fi
+
+          # ── Derive expected module name (REPO_NAME comes from env, not inline
+          #    template expansion — avoids code injection via the repo name) ──
+          EXPECTED_MODULE="${REPO_NAME#terraform-aws-}"
+
+          # ── Parse user_agent segments ──
+          # Format: AWS/1.0 <org>/<module>:<version>
+          EXTRACTED_ORG=$(echo "$USER_AGENT" | sed -n 's|^AWS/1.0 \([^/]*\)/.*|\1|p')
+          EXTRACTED_MODULE=$(echo "$USER_AGENT" | sed -n 's|^AWS/1.0 [^/]*/\([^:]*\):.*|\1|p')
+          EXTRACTED_VERSION=$(echo "$USER_AGENT" | sed -n 's|^AWS/1.0 [^/]*/[^:]*:\(.*\)|\1|p')
+
+          # ── Expected values ──
+          EXPECTED_ORG="${GH_REPOSITORY_OWNER}"
+
+          # ── Run three independent checks (non-short-circuit) ──
+          FAILURES=0
+
+          # Org check
+          ORG_STATUS="PASS"
+          ORG_MSG=""
+          if echo "$USER_AGENT" | grep -q "__ORG_NAME__"; then
+            ORG_STATUS="FAIL"
+            ORG_MSG="Placeholder __ORG_NAME__ has not been replaced"
+            FAILURES=$((FAILURES + 1))
+          elif [ "$EXTRACTED_ORG" != "$EXPECTED_ORG" ]; then
+            ORG_STATUS="FAIL"
+            ORG_MSG="org_name mismatch: expected '${EXPECTED_ORG}', got '${EXTRACTED_ORG}'"
+            FAILURES=$((FAILURES + 1))
+          fi
+
+          # Module check
+          MODULE_STATUS="PASS"
+          MODULE_MSG=""
+          if echo "$USER_AGENT" | grep -q "__MODULE_NAME__"; then
+            MODULE_STATUS="FAIL"
+            MODULE_MSG="Placeholder __MODULE_NAME__ has not been replaced"
+            FAILURES=$((FAILURES + 1))
+          elif [ "$EXTRACTED_MODULE" != "$EXPECTED_MODULE" ]; then
+            MODULE_STATUS="FAIL"
+            MODULE_MSG="module_name mismatch: expected '${EXPECTED_MODULE}', got '${EXTRACTED_MODULE}'"
+            FAILURES=$((FAILURES + 1))
+          fi
+
+          # Version check
+          # VERSION file uses v-prefix (e.g., v1.0.0) but user_agent omits it (e.g., 1.0.0)
+          VERSION_NO_V="${VERSION_CONTENT#v}"
+          VERSION_STATUS="PASS"
+          VERSION_MSG=""
+          if echo "$USER_AGENT" | grep -q "__VERSION__"; then
+            VERSION_STATUS="FAIL"
+            VERSION_MSG="Placeholder __VERSION__ has not been replaced"
+            FAILURES=$((FAILURES + 1))
+          elif [ "$EXTRACTED_VERSION" != "$VERSION_NO_V" ]; then
+            VERSION_STATUS="FAIL"
+            VERSION_MSG="version mismatch: expected '${VERSION_NO_V}' (from VERSION file '${VERSION_CONTENT}'), got '${EXTRACTED_VERSION}'"
+            FAILURES=$((FAILURES + 1))
+          fi
+
+          # ── Write results to GITHUB_STEP_SUMMARY ──
+          echo "### User Agent Validation" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Check | Status | Details |" >> $GITHUB_STEP_SUMMARY
+          echo "|-------|--------|---------|" >> $GITHUB_STEP_SUMMARY
+
+          if [ "$ORG_STATUS" = "PASS" ]; then
+            echo "| Org Name | ✅ PASS | \`${EXTRACTED_ORG}\` |" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "| Org Name | ❌ FAIL | ${ORG_MSG} |" >> $GITHUB_STEP_SUMMARY
+            echo "::error::${ORG_MSG}"
+          fi
+
+          if [ "$MODULE_STATUS" = "PASS" ]; then
+            echo "| Module Name | ✅ PASS | \`${EXTRACTED_MODULE}\` |" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "| Module Name | ❌ FAIL | ${MODULE_MSG} |" >> $GITHUB_STEP_SUMMARY
+            echo "::error::${MODULE_MSG}"
+          fi
+
+          if [ "$VERSION_STATUS" = "PASS" ]; then
+            echo "| Version | ✅ PASS | \`${EXTRACTED_VERSION}\` (VERSION file: \`${VERSION_CONTENT}\`) |" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "| Version | ❌ FAIL | ${VERSION_MSG} |" >> $GITHUB_STEP_SUMMARY
+            echo "::error::${VERSION_MSG}"
+          fi
+
+          echo "" >> $GITHUB_STEP_SUMMARY
+
+          if [ $FAILURES -eq 0 ]; then
+            echo "✓ User agent validation passed" >> $GITHUB_STEP_SUMMARY
+            echo "✓ User agent validation passed"
+          else
+            echo "✗ User agent validation failed (${FAILURES} check(s) failed)" >> $GITHUB_STEP_SUMMARY
+            echo "✗ User agent validation failed (${FAILURES} check(s) failed)"
+          fi
+
+          exit $FAILURES
+
+      # TFLint runs in both modes: ASH v3 has no TFLint scanner, so skipping it here
+      # with use-ash: true silently dropped linting.
+      - name: TFLint Scan
+        id: tflint
+        shell: bash
+        env:
+          TFLINT_CONFIG_RESOLVED_PATH: ${{ steps.tflint-config.outputs.resolved-path }}
+        run: |
+          OUTPUT=$(tflint --force --config "${TFLINT_CONFIG_RESOLVED_PATH}" 2>&1) || true
+          echo "$OUTPUT"
+          if [ -n "$OUTPUT" ]; then
+            echo "tflint_output<<EOF" >> $GITHUB_ENV
+            echo "$OUTPUT" >> $GITHUB_ENV
+            echo "EOF" >> $GITHUB_ENV
+            exit 1
+          fi
+
+      - name: Checkov Scan
+        id: checkov
+        if: inputs.use-ash != true
+        shell: bash
+        env:
+          CHECKOV_CONFIG_RESOLVED_PATH: ${{ steps.checkov-config.outputs.resolved-path }}
+        run: |
+          checkov --config-file "${CHECKOV_CONFIG_RESOLVED_PATH}" 2>&1 | tee /tmp/checkov-output.txt
+          CHECKOV_EXIT=${PIPESTATUS[0]}
+          if [ $CHECKOV_EXIT -ne 0 ]; then
+            echo "checkov_output<<EOF" >> $GITHUB_ENV
+            cat /tmp/checkov-output.txt >> $GITHUB_ENV
+            echo "EOF" >> $GITHUB_ENV
+            exit $CHECKOV_EXIT
+          fi
+
+      # No quotes around the --config-overrides value: ASH keeps them as part of the path,
+      # and Checkov then silently runs without the resolved config.
+      - name: ASH Scan (Extended Security)
+        id: ash-scan
+        if: inputs.use-ash == true
+        shell: bash
+        env:
+          ASH_CONFIG_RESOLVED_PATH: ${{ steps.ash-config.outputs.resolved-path }}
+          CHECKOV_CONFIG_RESOLVED_PATH: ${{ steps.checkov-config.outputs.resolved-path }}
+        run: |
+          ash \
+            --source-dir . \
+            --output-dir /tmp/ash-output \
+            --config "${ASH_CONFIG_RESOLVED_PATH}" \
+            --fail-on-findings \
+            --scanners checkov,semgrep,bandit,detect-secrets \
+            --config-overrides "scanners.checkov.options.config_file=${CHECKOV_CONFIG_RESOLVED_PATH}" \
+            2>&1 | tee /tmp/ash-output.txt
+          ASH_EXIT=${PIPESTATUS[0]}
+          if [ $ASH_EXIT -ne 0 ]; then
+            echo "ash_output<<EOF" >> $GITHUB_ENV
+            cat /tmp/ash-output.txt >> $GITHUB_ENV
+            echo "EOF" >> $GITHUB_ENV
+            exit $ASH_EXIT
+          fi
+
+      - name: ShellCheck
+        id: shellcheck
+        shell: bash
+        run: |
+          SHELL_FILES=$(find .config/ -name '*.sh' -type f 2>/dev/null || true)
+          if [ -z "$SHELL_FILES" ]; then
+            echo "No shell scripts found under .config/ — skipping ShellCheck"
+            exit 0
+          fi
+          echo "Checking: $SHELL_FILES"
+          OUTPUT=$(echo "$SHELL_FILES" | xargs shellcheck 2>&1) || true
+          echo "$OUTPUT"
+          if [ -n "$OUTPUT" ]; then
+            echo "shellcheck_output<<EOF" >> $GITHUB_ENV
+            echo "$OUTPUT" >> $GITHUB_ENV
+            echo "EOF" >> $GITHUB_ENV
+            exit 1
+          fi
+
+      - name: Markdown Lint
+        id: mdl
+        shell: bash
+        env:
+          MDLRC_CONFIG_RESOLVED_PATH: ${{ steps.mdlrc-config.outputs.resolved-path }}
+        run: |
+          OUTPUT=$(mdl --config "${MDLRC_CONFIG_RESOLVED_PATH}" .header.md examples/*/.header.md 2>&1) || true
+          echo "$OUTPUT"
+          if [ -n "$OUTPUT" ]; then
+            echo "mdl_output<<EOF" >> $GITHUB_ENV
+            echo "$OUTPUT" >> $GITHUB_ENV
+            echo "EOF" >> $GITHUB_ENV
+            exit 1
+          fi
+
+      - name: Terraform Docs Diff
+        id: tf-docs
+        shell: bash
+        env:
+          TFDOCS_CONFIG_RESOLVED_PATH: ${{ steps.tfdocs-config.outputs.resolved-path }}
+        run: |
+          terraform-docs --config "${TFDOCS_CONFIG_RESOLVED_PATH}" --lockfile=false ./
+          git add -N README.md
+          DIFF=$(git diff --compact-summary 2>&1)
+          if [ -n "$DIFF" ]; then
+            echo "tfdocs_diff<<EOF" >> $GITHUB_ENV
+            echo "$DIFF" >> $GITHUB_ENV
+            echo "EOF" >> $GITHUB_ENV
+            echo "::error::terraform-docs diff detected — README.md is out of date"
+            exit 1
+          fi
+
+      # ── Structural Checks ──
+
+      - name: Warn on security-sensitive file changes
+        id: sensitive-files
+        shell: bash
+        run: |
+          if [ -z "${GITHUB_BASE_REF}" ]; then
+            echo "Not a pull request event — skipping file change detection."
+            echo "detected=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          CHANGED=$(git diff --name-only "origin/${GITHUB_BASE_REF}...HEAD" -- .github/workflows/ .config/ 2>/dev/null || true)
+          if [ -n "$CHANGED" ]; then
+            echo "::warning::This PR modifies security-sensitive files (.github/workflows/ or .config/). These changes require CODEOWNERS approval before merge."
+            echo "$CHANGED"
+            echo "detected=true" >> "$GITHUB_OUTPUT"
+            echo "sensitive_files<<EOF" >> "$GITHUB_ENV"
+            echo "$CHANGED" >> "$GITHUB_ENV"
+            echo "EOF" >> "$GITHUB_ENV"
+          else
+            echo "detected=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Validate mandatory test file
+        id: check-mandatory
+        shell: bash
+        run: |
+          if [ ! -f "tests/01_mandatory.tftest.hcl" ]; then
+            echo "::error::tests/01_mandatory.tftest.hcl not found. Every module must include at least one test file at this path."
+            exit 1
+          fi
+          echo "✓ tests/01_mandatory.tftest.hcl found"
+
+      - name: Validate examples/basic directory
+        id: check-examples
+        shell: bash
+        run: |
+          if [ ! -d "examples/basic" ]; then
+            echo "::error::examples/basic/ directory not found. Every module must include an examples/basic/ directory."
+            exit 1
+          fi
+          echo "✓ examples/basic/ directory found"
+
+      # ── Job Summary ──
+
+      - name: Write Job Summary
+        if: always()
+        shell: bash
+        # The diffs are PR-controlled text: pass them via env, never as ${{ }} inside run,
+        # or backticks / $( ) / quotes in a CODEOWNERS or suppression-file diff execute
+        # as shell (a template CODEOWNERS comment with `repo: local` did exactly that).
+        env:
+          CODEOWNERS_DIFF: ${{ steps.codeowners.outputs.change-summary }}
+          SUPPRESSION_DIFF: ${{ steps.suppression.outputs.diff-summary }}
+          CODEOWNERS_EXISTS: ${{ steps.codeowners.outputs.codeowners-exists }}
+          CODEOWNERS_MODIFIED: ${{ steps.codeowners.outputs.codeowners-modified }}
+          SUPPRESSION_WEAKENED: ${{ steps.suppression.outputs.suppression-weakened }}
+          ASH_SCAN_OUTCOME: ${{ steps.ash-scan.outcome }}
+          CHECKOV_OUTCOME: ${{ steps.checkov.outcome }}
+          CHECK_EXAMPLES_OUTCOME: ${{ steps.check-examples.outcome }}
+          CHECK_MANDATORY_OUTCOME: ${{ steps.check-mandatory.outcome }}
+          INPUT_USE_ASH: ${{ inputs.use-ash }}
+          JOB_STATUS: ${{ job.status }}
+          MDL_OUTCOME: ${{ steps.mdl.outcome }}
+          SENSITIVE_FILES_DETECTED: ${{ steps.sensitive-files.outputs.detected }}
+          SHELLCHECK_OUTCOME: ${{ steps.shellcheck.outcome }}
+          TFLINT_OUTCOME: ${{ steps.tflint.outcome }}
+          TF_DOCS_OUTCOME: ${{ steps.tf-docs.outcome }}
+          TF_VALIDATE_OUTCOME: ${{ steps.tf-validate.outcome }}
+          VALIDATE_USER_AGENT_OUTCOME: ${{ steps.validate-user-agent.outcome }}
+        run: |
+          echo "## Static Tests Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+
+          # Security warnings (CODEOWNERS + Suppression changes)
+          SECURITY_WARNINGS=""
+
+          if [ "$CODEOWNERS_EXISTS" = "false" ]; then
+            SECURITY_WARNINGS="${SECURITY_WARNINGS}⚠️ **CODEOWNERS missing** — It is recommended to have a CODEOWNERS file to enforce approval requirements on security-sensitive paths.\n\n"
+          fi
+
+          if [ "$CODEOWNERS_MODIFIED" = "true" ]; then
+            SECURITY_WARNINGS="${SECURITY_WARNINGS}⚠️ **CODEOWNERS modified** — Please review changes carefully to ensure ownership protections are not weakened.\n\n"
+            if [ -n "$CODEOWNERS_DIFF" ]; then
+              SECURITY_WARNINGS="${SECURITY_WARNINGS}<details><summary>CODEOWNERS diff</summary>\n\n\`\`\`diff\n${CODEOWNERS_DIFF}\n\`\`\`\n</details>\n\n"
+            fi
+          fi
+
+          if [ "$SUPPRESSION_WEAKENED" = "true" ]; then
+            SECURITY_WARNINGS="${SECURITY_WARNINGS}⚠️ **Security suppressions weakened** — New skip rules or broadened exclusions detected.\n\n"
+            if [ -n "$SUPPRESSION_DIFF" ]; then
+              SECURITY_WARNINGS="${SECURITY_WARNINGS}<details><summary>Suppression diff</summary>\n\n\`\`\`\n${SUPPRESSION_DIFF}\n\`\`\`\n</details>\n\n"
+            fi
+          fi
+
+          if [ "${SENSITIVE_FILES_DETECTED}" = "true" ]; then
+            SECURITY_WARNINGS="${SECURITY_WARNINGS}⚠️ **Security-sensitive files modified** — Changes to \`.github/workflows/\` or \`.config/\` require CODEOWNERS approval.\n\n"
+            if [ -n "$sensitive_files" ]; then
+              SECURITY_WARNINGS="${SECURITY_WARNINGS}<details><summary>Modified files</summary>\n\n\`\`\`\n${sensitive_files}\n\`\`\`\n</details>\n\n"
+            fi
+          fi
+
+          if [ -n "$SECURITY_WARNINGS" ]; then
+            echo "### Security Warnings" >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo -e "$SECURITY_WARNINGS" >> $GITHUB_STEP_SUMMARY
+            echo "---" >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+          fi
+
+          # Terraform Validate
+          if [ "${TF_VALIDATE_OUTCOME}" = "success" ]; then
+            echo "✅ **Terraform Validate** — passed" >> $GITHUB_STEP_SUMMARY
+          elif [ "${TF_VALIDATE_OUTCOME}" = "failure" ]; then
+            echo "❌ **Terraform Validate** — failed" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "⏭️ **Terraform Validate** — skipped" >> $GITHUB_STEP_SUMMARY
+          fi
+
+          # User Agent Validation
+          if [ "${VALIDATE_USER_AGENT_OUTCOME}" = "success" ]; then
+            echo "✅ **User Agent Validation** — passed" >> $GITHUB_STEP_SUMMARY
+          elif [ "${VALIDATE_USER_AGENT_OUTCOME}" = "failure" ]; then
+            echo "❌ **User Agent Validation** — failed" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "⏭️ **User Agent Validation** — skipped" >> $GITHUB_STEP_SUMMARY
+          fi
+
+          # TFLint (both modes)
+          if [ "${TFLINT_OUTCOME}" = "success" ]; then
+            echo "✅ **TFLint** — passed" >> $GITHUB_STEP_SUMMARY
+          elif [ "${TFLINT_OUTCOME}" = "failure" ]; then
+            echo "❌ **TFLint** — failed" >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
+            echo "$tflint_output" >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
+          else
+            echo "⏭️ **TFLint** — skipped" >> $GITHUB_STEP_SUMMARY
+          fi
+
+          # Checkov: via ASH, or standalone
+          if [ "${INPUT_USE_ASH}" = "true" ]; then
+            if [ "${ASH_SCAN_OUTCOME}" = "success" ]; then
+              echo "✅ **ASH Scan** (Checkov + Semgrep + Bandit + Detect-Secrets) — passed" >> $GITHUB_STEP_SUMMARY
+            elif [ "${ASH_SCAN_OUTCOME}" = "failure" ]; then
+              echo "❌ **ASH Scan** — failed" >> $GITHUB_STEP_SUMMARY
+              echo '```' >> $GITHUB_STEP_SUMMARY
+              echo "$ash_output" >> $GITHUB_STEP_SUMMARY
+              echo '```' >> $GITHUB_STEP_SUMMARY
+            else
+              echo "⏭️ **ASH Scan** — skipped" >> $GITHUB_STEP_SUMMARY
+            fi
+          else
+            if [ "${CHECKOV_OUTCOME}" = "success" ]; then
+              echo "✅ **Checkov** — passed" >> $GITHUB_STEP_SUMMARY
+            elif [ "${CHECKOV_OUTCOME}" = "failure" ]; then
+              echo "❌ **Checkov** — failed" >> $GITHUB_STEP_SUMMARY
+              echo '```' >> $GITHUB_STEP_SUMMARY
+              echo "$checkov_output" >> $GITHUB_STEP_SUMMARY
+              echo '```' >> $GITHUB_STEP_SUMMARY
+            else
+              echo "⏭️ **Checkov** — skipped" >> $GITHUB_STEP_SUMMARY
+            fi
+          fi
+
+          # ShellCheck
+          if [ "${SHELLCHECK_OUTCOME}" = "success" ]; then
+            echo "✅ **ShellCheck** — passed" >> $GITHUB_STEP_SUMMARY
+          elif [ "${SHELLCHECK_OUTCOME}" = "failure" ]; then
+            echo "❌ **ShellCheck** — failed" >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
+            echo "$shellcheck_output" >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
+          else
+            echo "⏭️ **ShellCheck** — skipped" >> $GITHUB_STEP_SUMMARY
+          fi
+
+          # MDL
+          if [ "${MDL_OUTCOME}" = "success" ]; then
+            echo "✅ **Markdown Lint** — passed" >> $GITHUB_STEP_SUMMARY
+          elif [ "${MDL_OUTCOME}" = "failure" ]; then
+            echo "❌ **Markdown Lint** — failed" >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
+            echo "$mdl_output" >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
+          else
+            echo "⏭️ **Markdown Lint** — skipped" >> $GITHUB_STEP_SUMMARY
+          fi
+
+          # Terraform Docs
+          if [ "${TF_DOCS_OUTCOME}" = "success" ]; then
+            echo "✅ **Terraform Docs** — passed" >> $GITHUB_STEP_SUMMARY
+          elif [ "${TF_DOCS_OUTCOME}" = "failure" ]; then
+            echo "❌ **Terraform Docs** — failed" >> $GITHUB_STEP_SUMMARY
+            echo '```diff' >> $GITHUB_STEP_SUMMARY
+            echo "$tfdocs_diff" >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
+          else
+            echo "⏭️ **Terraform Docs** — skipped" >> $GITHUB_STEP_SUMMARY
+          fi
+
+          # Structural Checks
+          if [ "${CHECK_MANDATORY_OUTCOME}" = "success" ]; then
+            echo "✅ **Mandatory Test File** — \`tests/01_mandatory.tftest.hcl\` found" >> $GITHUB_STEP_SUMMARY
+          elif [ "${CHECK_MANDATORY_OUTCOME}" = "failure" ]; then
+            echo "❌ **Mandatory Test File** — \`tests/01_mandatory.tftest.hcl\` not found" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "⏭️ **Mandatory Test File** — skipped" >> $GITHUB_STEP_SUMMARY
+          fi
+
+          if [ "${CHECK_EXAMPLES_OUTCOME}" = "success" ]; then
+            echo "✅ **Examples Basic** — \`examples/basic/\` directory found" >> $GITHUB_STEP_SUMMARY
+          elif [ "${CHECK_EXAMPLES_OUTCOME}" = "failure" ]; then
+            echo "❌ **Examples Basic** — \`examples/basic/\` directory not found" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "⏭️ **Examples Basic** — skipped" >> $GITHUB_STEP_SUMMARY
+          fi
+
+          # All-pass message
+          if [ "${JOB_STATUS}" = "success" ]; then
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "🎉 All 9 checks passed (7 static tests + 2 structural checks)." >> $GITHUB_STEP_SUMMARY
+          fi
+
+      # 8. Execute optional post-entrypoint helper (isolated step, no AWS credentials)
+      - name: Check for post-entrypoint helper
+        id: post-helper-check
+        shell: bash
+        run: |
+          if [ -f ".config/static_tests/post-entrypoint-helpers.sh" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "No post-entrypoint helper found at .config/static_tests/post-entrypoint-helpers.sh, skipping."
+          fi
+
+      - name: Execute post-entrypoint helper
+        if: steps.post-helper-check.outputs.exists == 'true'
+        shell: bash
+        env:
+          AWS_ACCESS_KEY_ID: ""
+          AWS_SECRET_ACCESS_KEY: ""
+          AWS_SESSION_TOKEN: ""
+        run: |
+          echo "::group::Post-entrypoint helper script"
+          echo "Starting post-entrypoint helper: .config/static_tests/post-entrypoint-helpers.sh"
+          chmod +x .config/static_tests/post-entrypoint-helpers.sh
+          ./.config/static_tests/post-entrypoint-helpers.sh
+          echo "Completed post-entrypoint helper: .config/static_tests/post-entrypoint-helpers.sh"
+          echo "::endgroup::"
+
+      # Set overall result
+      - name: Set result output
+        id: set-result
+        if: always()
+        shell: bash
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          if [ "${JOB_STATUS}" = "success" ]; then
+            echo "result=pass" >> "$GITHUB_OUTPUT"
+          else
+            echo "result=fail" >> "$GITHUB_OUTPUT"
+          fi

@@ -1,0 +1,211 @@
+name: "AI Tenet Review (one step)"
+description: "One step of the ABP tenet reviewer: route the event, fetch TENETS.md from the default branch, build and send the tool-less Converse request, validate the verdict, render the comment, set the label, or record an override."
+
+# A composite action, not a script under .github/scripts/: the reusable workflow runs in the
+# CALLER's workspace, where abp-central's files don't exist. GitHub downloads an action's own
+# directory, so the scripts travel with it.
+# Logic: dispatch.sh and the scripts it names. Tests: tests/test_tenet_*.bats.
+#
+
+inputs:
+  step:
+    description: "route | fetch | pr-summary | request | call | validate | render | label | override"
+    required: true
+  token:
+    description: "Claude App token (fetch, pr-summary, label, override only; never call)"
+    required: false
+    default: ""
+  repository:
+    description: "owner/repo (github.repository)"
+    required: false
+    default: ""
+  number:
+    description: "Issue or PR number"
+    required: false
+    default: ""
+  default-branch:
+    description: "fetch: the default branch (github.event.repository.default_branch)"
+    required: false
+    default: ""
+  prompt:
+    description: "request: ai-context's nonce-wrapped prompt"
+    required: false
+    default: ""
+  nonce:
+    description: "request: ai-context's nonce"
+    required: false
+    default: ""
+  model:
+    description: "request: Bedrock model (cross-region inference profile ID)"
+    required: false
+    default: ""
+  guardrail-id:
+    description: "request: Bedrock guardrail identifier"
+    required: false
+    default: ""
+  guardrail-version:
+    description: "request: Bedrock guardrail version"
+    required: false
+    default: ""
+  aws-region:
+    description: "call: AWS region"
+    required: false
+    default: ""
+  outcome:
+    description: "render: verdict | none | unusable | guardrail | invalid"
+    required: false
+    default: ""
+  tenets-changed:
+    description: "render: true when the PR changes TENETS.md"
+    required: false
+    default: ""
+  diff-cut:
+    description: "render: true when the diff summary was shortened"
+    required: false
+    default: ""
+  label:
+    description: "label: the label to set"
+    required: false
+    default: ""
+  actor:
+    description: "override: the commenter's login"
+    required: false
+    default: ""
+  comment-body:
+    description: "route, override: the comment body"
+    required: false
+    default: ""
+  event-name:
+    description: "route: github.event_name"
+    required: false
+    default: ""
+  event-action:
+    description: "route: github.event.action"
+    required: false
+    default: ""
+  is-pr:
+    description: "route: true when the issue is a PR"
+    required: false
+    default: ""
+  issue-user:
+    description: "route: the issue author's login"
+    required: false
+    default: ""
+  issue-user-type:
+    description: "route: the issue author's type"
+    required: false
+    default: ""
+  issue-association:
+    description: "route: the issue author's author_association"
+    required: false
+    default: ""
+  issue-created-at:
+    description: "route: the issue's created_at"
+    required: false
+    default: ""
+  comment-user:
+    description: "route: the commenter's login"
+    required: false
+    default: ""
+  comment-user-type:
+    description: "route: the commenter's type"
+    required: false
+    default: ""
+  comment-association:
+    description: "route: the commenter's author_association"
+    required: false
+    default: ""
+  comment-created-at:
+    description: "route: the comment's created_at"
+    required: false
+    default: ""
+
+outputs:
+  mode:
+    description: "route: review | override | skip"
+    value: ${{ steps.run.outputs.mode }}
+  trigger:
+    description: "route: auto | command"
+    value: ${{ steps.run.outputs.trigger }}
+  number:
+    description: "route: the issue or PR number"
+    value: ${{ steps.run.outputs.number }}
+  is_pr:
+    description: "route: true | false"
+    value: ${{ steps.run.outputs.is_pr }}
+  actor:
+    description: "route: the actor to authorize"
+    value: ${{ steps.run.outputs.actor }}
+  association:
+    description: "route: the actor's author_association"
+    value: ${{ steps.run.outputs.association }}
+  created_at:
+    description: "route: the event time (ai-context's trigger time)"
+    value: ${{ steps.run.outputs.created_at }}
+  tenets_state:
+    description: "fetch: ok | none | unusable"
+    value: ${{ steps.run.outputs.tenets_state }}
+  tenets_changed:
+    description: "pr-summary: true when the PR changes TENETS.md"
+    value: ${{ steps.run.outputs.tenets_changed }}
+  diff_cut:
+    description: "pr-summary: true when the diff summary was shortened"
+    value: ${{ steps.run.outputs.diff_cut }}
+  diff_summary_file:
+    description: "pr-summary: the diff summary file"
+    value: ${{ steps.run.outputs.diff_summary_file }}
+  outcome:
+    description: "validate: verdict | guardrail | invalid"
+    value: ${{ steps.run.outputs.outcome }}
+  retry:
+    description: "validate: true only after the review's first parse rejection (one retry)"
+    value: ${{ steps.run.outputs.retry }}
+  status:
+    description: "render, override: pass | notice"
+    value: ${{ steps.run.outputs.status }}
+  label:
+    description: "render, override: the label to set"
+    value: ${{ steps.run.outputs.label }}
+  work_dir:
+    description: "The shared work directory"
+    value: ${{ steps.run.outputs.work_dir }}
+
+runs:
+  using: "composite"
+  steps:
+    - id: run
+      shell: bash
+      # Inputs pass through env, never inline ${{ }} in the script (zizmor template-injection):
+      # titles, bodies, comments and logins are attacker-controlled.
+      env:
+        STEP: ${{ inputs.step }}
+        GH_TOKEN: ${{ inputs.token }}
+        REPO: ${{ inputs.repository }}
+        NUMBER: ${{ inputs.number }}
+        DEFAULT_BRANCH: ${{ inputs.default-branch }}
+        PROMPT: ${{ inputs.prompt }}
+        NONCE: ${{ inputs.nonce }}
+        MODEL: ${{ inputs.model }}
+        GUARDRAIL_ID: ${{ inputs.guardrail-id }}
+        GUARDRAIL_VERSION: ${{ inputs.guardrail-version }}
+        AWS_REGION: ${{ inputs.aws-region }}
+        OUTCOME: ${{ inputs.outcome }}
+        TENETS_CHANGED: ${{ inputs.tenets-changed }}
+        DIFF_CUT: ${{ inputs.diff-cut }}
+        LABEL: ${{ inputs.label }}
+        ACTOR: ${{ inputs.actor }}
+        COMMENT_BODY: ${{ inputs.comment-body }}
+        EVENT_NAME: ${{ inputs.event-name }}
+        EVENT_ACTION: ${{ inputs.event-action }}
+        IS_PR: ${{ inputs.is-pr }}
+        ISSUE_NUMBER: ${{ inputs.number }}
+        ISSUE_USER: ${{ inputs.issue-user }}
+        ISSUE_USER_TYPE: ${{ inputs.issue-user-type }}
+        ISSUE_ASSOC: ${{ inputs.issue-association }}
+        ISSUE_CREATED_AT: ${{ inputs.issue-created-at }}
+        COMMENT_USER: ${{ inputs.comment-user }}
+        COMMENT_USER_TYPE: ${{ inputs.comment-user-type }}
+        COMMENT_ASSOC: ${{ inputs.comment-association }}
+        COMMENT_CREATED_AT: ${{ inputs.comment-created-at }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: bash "${ACTION_PATH}/dispatch.sh"

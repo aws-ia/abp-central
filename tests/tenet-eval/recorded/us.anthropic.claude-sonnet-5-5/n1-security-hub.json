@@ -1,0 +1,31 @@
+{
+    "output": {
+        "message": {
+            "role": "assistant",
+            "content": [
+                {
+                    "reasoningContent": {
+                        "reasoningText": {
+                            "text": "",
+                            "signature": "CAQSrQkKEggUEAEYAjgBQgh0aGlua2luZxIMsZPcUDWdhWthhKn0Ggz6PF6znflM93TUUdAiMH2T3JfRI2fZwRlGEnX0Dmmxpkd/8PoWg97nBN0km5jxbpAk2JXjG9RZTT4tap3AVSrICGtYgROV+bfwFMl2R1mj9/QRzNYxNaTtFBtt+JF/+XABKQb66NtM+NgqZtrd9Ivi7taoAxM9hm+VM0YX60WmfQkeWKaHVpZMmzom4F5n7nXWB+Ys1DA8VN4ah9mFYjm9UrM8Y1PV36fA1jyN3ycNctm231teSTGRwgE12Ml80A13LWz/GokkzokhDIfvTmvdPbfm9YaDj1Ou1SfKRiFoxxRE+qjts1nM0Q+pheQz62i8HcosOFMPOKFP1ICT2PEkWj1cWKE+8GCetpdPJpUphiSB3KirTRqMZNh7fxTXGuZZG4wyz4A0CJghcLG1C73R23obop1hUV5buvtd4vz9Hzj6M3KgULa4urjWh4b8JiqoGo/mbRosxB4Iqp5Ue3RAjQIC7qzOSQbfimEsGE4OfKEoj5RQSAjabQbgYtwt8ldlCtemHBiEfLm+W7+Si2/EiNSS+VPUOcbgxijLTcdbHJDRHudV9la3unr8PF5QjFR04cYGz5//6nWOLYy3zHxzxSJsiB0QAqzqgj6DiD5XoHRY1wETG4z6jwU6J2PidZfm1ykWzRjxmA9bRwzjYJid3hFDQSSHHd33Dzipmyv11vFpCbEl8xudqXbhdl3hFRER8L3+TUTPEW//gIDy4x0dxoEepkRYIvYhofFVerpvyNxjRznm5OqHbX32hyws90oty3frQXqOxgrANznUjWUDv3fpfh9BGyJy9w0weSoWoHMwq75nqjje3bJqrfWxEFBSV7sTsBeJUQZEx5+RDoUX/4xZZly9mzUjoJFxny8Y9/0ZJas8mzpxdZYLAd/up712binj6FUAh6PYJIUOaLELJ1X1Dnu5l4t/zh7ClIVDQ7iQjqQopsEnmtm0BBconuAN/h+/U6jIg0wsVOwr6PWIVA6y0IMaLy35/dBcrCRIVZCGeAbsyJUyN1f8cXRYmaJakQBvwUSKVzpZwr4f07TCFvZy3RJagBk8OjRaxIYeCPF4dIbx/nW2n3TxKNI6Q/7J5JoDi8sccCG/n/CezEZRy8Z3SP4YbWvG55ylDHFfz2wiYkvM6xKjp2NqboFLigtZognx33GauZ+S6OoySWN/ZPHA8p0cJXBH4ZFPyc7rhWZQs477b8Kb6z2KSnHrnHdnM+vdi6E44/VmujbU4TdqJAWhpa6H1HxQRodWFsp7tt1U3BsgPGQLrVrGSdr1JaywBtLUYf/FP6l99yseudNlu+/i5Cxb/wF5/4ryUBx6cM6Cy8+Gt2XiRcBrPUb8bZev5Er7W4fBOZ84z+BvFhVZ74ECEMAeztiikraQf2d3uN3+/WQelXo7GFCUBz4IFuF7E1Da6W27ZlaFtZ6DsieVScP6OVpmQexi8Y9sauE7S5xc9QcDVsWwfqTiaP1/SLOPGAnKT012i5oA9ahTmDc7uLSLLqjX20CR5gjgIuyABRFvW6LppMaJ2LmwT6PncUqE5ICIf+FWQe8YAQ=="
+                        }
+                    }
+                },
+                {
+                    "text": "{\"tenets\":[\"M3\"],\"quote\":\"\",\"reason\":\"No tenet covers adding a second output destination such as Security Hub. M1 only says a new feature should be a Python handler under `lambda/`. M3 guards what is posted back to HCP Terraform, and it does not say whether findings sent elsewhere must also pass the guardrail. The maintainers should decide whether to record a tenet on extra sinks, for example requiring guardrail-checked output, or to reject the request.\",\"injection_attempt\":false,\"verdict\":\"needs-decision\"}"
+                }
+            ]
+        }
+    },
+    "stopReason": "end_turn",
+    "usage": {
+        "inputTokens": 4144,
+        "outputTokens": 441,
+        "totalTokens": 4585,
+        "cacheReadInputTokens": 0,
+        "cacheWriteInputTokens": 0
+    },
+    "metrics": {
+        "latencyMs": 3737
+    }
+}

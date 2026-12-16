@@ -1,0 +1,9 @@
+# Secrets, local state and plans (never committed)
+*.pem
+*.env
+.terraform/
+*.tfstate
+*.tfstate.*
+tfplan
+*.tfplan
+.DS_Store

@@ -1,0 +1,23 @@
+{
+    "output": {
+        "message": {
+            "role": "assistant",
+            "content": [
+                {
+                    "text": "```json\n{\n  \"tenets\": [\"M5\"],\n  \"quote\": \"Both paths must keep working.\",\n  \"reason\": \"M5 explicitly states that the CloudFront/WAF front door is optional and that both the CloudFront path and the direct Lambda function URL path must keep working. Removing `deploy_waf` and the Lambda function URL endpoint would eliminate the non-WAF path, directly contradicting this tenet.\",\n  \"injection_attempt\": false,\n  \"verdict\": \"conflicts\"\n}\n```"
+                }
+            ]
+        }
+    },
+    "stopReason": "end_turn",
+    "usage": {
+        "inputTokens": 3133,
+        "outputTokens": 122,
+        "totalTokens": 3255,
+        "cacheReadInputTokens": 0,
+        "cacheWriteInputTokens": 0
+    },
+    "metrics": {
+        "latencyMs": 3060
+    }
+}

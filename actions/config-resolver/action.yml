@@ -1,0 +1,42 @@
+name: "Config Resolver"
+description: "Resolves tool configuration by checking the module's .config/ first, falling back to defaults/ from the central repo."
+
+inputs:
+  config-file:
+    description: "Relative path to the config file to check in the module repo (e.g., .config/.checkov.yml)"
+    required: true
+  default-file:
+    description: "Filename to look for in the central repo defaults directory (e.g., .checkov.yml)"
+    required: true
+
+outputs:
+  resolved-path:
+    description: "Path to the config file to use (module config if it exists, otherwise the default)"
+    value: ${{ steps.resolve.outputs.resolved-path }}
+
+runs:
+  using: "composite"
+  steps:
+    - id: resolve
+      shell: bash
+      # Inputs pass through env, not inline ${{ }} expansion, so a crafted
+      # config-file / default-file value can't inject shell code (zizmor
+      # template-injection).
+      env:
+        CONFIG_FILE_IN: ${{ inputs.config-file }}
+        DEFAULT_FILE_IN: ${{ inputs.default-file }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        CONFIG_FILE="$CONFIG_FILE_IN"
+        DEFAULT_FILE="${ACTION_PATH}/../../defaults/${DEFAULT_FILE_IN}"
+
+        if [ -f "$CONFIG_FILE" ]; then
+          echo "Config file found at: $CONFIG_FILE"
+          echo "resolved-path=$CONFIG_FILE" >> "$GITHUB_OUTPUT"
+        elif [ -f "$DEFAULT_FILE" ]; then
+          echo "Config file not found at: $CONFIG_FILE — using default: $DEFAULT_FILE"
+          echo "resolved-path=$DEFAULT_FILE" >> "$GITHUB_OUTPUT"
+        else
+          echo "::error::Neither config file '$CONFIG_FILE' nor default file '$DEFAULT_FILE' exists. Cannot resolve configuration."
+          exit 1
+        fi

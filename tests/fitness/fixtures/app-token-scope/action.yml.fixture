@@ -1,0 +1,12 @@
+name: "composite action fixture: org-wide token, no ignore"
+description: "planted defect inside a composite action"
+runs:
+  using: composite
+  steps:
+    - name: FAIL org-wide token in a composite action
+      uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+      with:
+        app-id: x
+        private-key: y
+        owner: some-org
+        permission-contents: read

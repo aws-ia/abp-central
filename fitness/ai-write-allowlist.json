@@ -1,0 +1,6 @@
+{
+  "_comment": "Write scopes an AI (Claude) job may hold, per workflow file. Human-owned: agents may not edit fitness/ (framework tenet F5). contents: write is never allowed, whatever this file says. id-token: write is always allowed (OIDC to Bedrock).",
+  "tf-module-ai-review.yml": ["pull-requests"],
+  "tf-module-ai-issue-triage.yml": ["issues"],
+  "tf-module-ai-tenet-review.yml": ["issues", "pull-requests"]
+}

@@ -1,0 +1,320 @@
+name: "TF Module — Functional Tests"
+
+on:
+  workflow_call:
+    inputs:
+      terraform-version:
+        description: "Terraform CLI version, pinned so runs are reproducible (default: 1.17.2, latest stable when pinned; the terraform-aws-template callers pass the same)"
+        type: string
+        required: false
+        default: "1.17.2"
+      run-build-step:
+        description: "Run 'make all' before Terraform commands (default: false)"
+        type: boolean
+        required: false
+        default: false
+      aws-region:
+        description: "Primary AWS region for functional tests (default: us-east-1)"
+        type: string
+        required: false
+        default: "us-east-1"
+      test-timeout-minutes:
+        description: "Maximum duration in minutes for the terraform test step (default: 60)"
+        type: number
+        required: false
+        default: 60
+    secrets:
+      AWS_OIDC_ROLE_ARN:
+        description: "IAM role ARN for OIDC federation into the test account"
+        required: false
+    outputs:
+      result:
+        description: "Overall test result: pass or fail"
+        value: ${{ jobs.functional-tests.outputs.result }}
+
+permissions:
+  id-token: write
+  contents: read
+
+# Serialize functional test runs per repo. Each module repo has its own
+# dedicated AWS test account (ABP trust model — one ABPIntegrationRole per
+# module repo), so cross-repo collisions aren't a concern, but concurrent
+# runs against the same account would collide on resource names during
+# terraform apply/destroy.
+#
+# Queue rather than cancel — interrupting a run mid-apply orphans AWS
+# resources because terraform-test's destroy step never executes. A queued
+# duplicate run will re-validate and re-deploy from the latest state.
+concurrency:
+  group: functional-tests-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  functional-tests:
+    name: Functional Tests
+    runs-on: ubuntu-latest
+    # The approval gate (a caller can't be trusted to gate itself). This job runs in the CALLER
+    # repo's `functional-test` environment (abp-bootstrap modules/module-repo: required
+    # reviewers = the module maintainers + the admin team, self-review blocked, no admin bypass),
+    # so GitHub holds it until a second person approves. It's set here, in the central workflow,
+    # so a caller can't drop it, and the functional-test role's trust requires
+    # sub = ...:environment:functional-test, so a run outside the environment gets no credentials.
+    # Callers stamped before 2026-12-09 still have their own `approve` job in the same environment
+    # (two approvals until their ci.yml is updated).
+    environment: functional-test
+    permissions:
+      id-token: write # assume the module's functional-test role
+      contents: read
+      statuses: write # mark "functional-tests / approval" as approved on the PR
+    outputs:
+      result: ${{ steps.set-result.outputs.result }}
+    steps:
+      # Repo property gate: first, before any token, AWS,
+      # Bedrock or release step. Fails unless this is a governed module repo (tier=protected,
+      # org module rules in force).
+      - name: Repo property gate
+        uses: aws-ia/abp-central/actions/repo-check@v1
+        with:
+          token: ${{ github.token }}
+          repository: ${{ github.repository }}
+
+      # 0. Check OIDC secret is available (fails gracefully on fork PRs)
+      - name: Check OIDC credentials available
+        shell: bash
+        env:
+          AWS_OIDC_ROLE_ARN: ${{ secrets.AWS_OIDC_ROLE_ARN }}
+        run: |
+          if [ -z "${AWS_OIDC_ROLE_ARN}" ]; then
+            echo "::error::AWS_OIDC_ROLE_ARN secret is not available. This is expected for fork PRs — functional tests require repo secrets and cannot run from forks. Fork PRs must target the 'develop' branch where only static tests are required. Functional tests will run after the maintainer merges the PR to 'develop' in same-repo context."
+            exit 1
+          fi
+
+      # 1. Authorization. The control is the job's `environment: functional-test` above: this
+      #    step only runs after a second person approved it there, and AWS refuses a token
+      #    without that environment (role trust). This step just refuses any other trigger, so
+      #    no event can reach the credentials by another path (fail closed).
+      - name: Authorization (approved in the functional-test environment)
+        shell: bash
+        env:
+          GH_EVENT_NAME: ${{ github.event_name }}
+        run: |
+          case "${GH_EVENT_NAME}" in
+            pull_request | workflow_dispatch)
+              echo "Approved in the functional-test environment (${GH_EVENT_NAME})." ;;
+            *)
+              echo "::error::Functional tests run only on pull_request or workflow_dispatch, not '${GH_EVENT_NAME}'."
+              exit 1 ;;
+          esac
+
+      # Mark the approval on the PR: the caller's notify-awaiting job posted
+      # "functional-tests / approval" as pending; the approval was given to reach this step.
+      - name: Mark the approval on the PR
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh api -X POST "/repos/${REPO}/statuses/${SHA}" \
+            -f state=success \
+            -f context='functional-tests / approval' \
+            -f description='Approved — functional tests running' \
+            -f target_url="${RUN_URL}" >/dev/null
+
+      # 2. Checkout module repo
+      - name: Checkout module repo
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # 4. Clean stale auto.tfvars from previous runs
+      - name: Clean stale auto.tfvars
+        shell: bash
+        run: |
+          if [ -f "tests/terraform.auto.tfvars" ]; then
+            echo "Removing stale tests/terraform.auto.tfvars from previous run"
+            rm -f tests/terraform.auto.tfvars
+          fi
+
+      # 5. Execute pre-entrypoint helper with the module's functional-test role. Same role and
+      #    trust tier as `terraform test` below: both are module-author code. The platform
+      #    attaches no permissions to this role; the module owner scopes it (CONTRIBUTING.md
+      #    "Functional-test role permissions"; by design).
+      - name: Check for pre-entrypoint helper
+        id: pre-helper-check
+        shell: bash
+        run: |
+          if [ -f ".config/functional_tests/pre-entrypoint-helpers.sh" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "No pre-entrypoint helper found at .config/functional_tests/pre-entrypoint-helpers.sh, skipping."
+          fi
+
+      - name: Acquire functional-test credentials for pre-entrypoint helper
+        if: steps.pre-helper-check.outputs.exists == 'true'
+        id: pre-helper-creds
+        uses: aws-actions/configure-aws-credentials@517a711dbcd0e402f90c77e7e2f81e849156e31d # v6.2.2
+        with:
+          role-to-assume: ${{ secrets.AWS_OIDC_ROLE_ARN }}
+          aws-region: ${{ inputs.aws-region }}
+          role-session-name: functional-tests-pre-helper
+
+      - name: Execute pre-entrypoint helper
+        if: steps.pre-helper-check.outputs.exists == 'true'
+        shell: bash
+        run: |
+          echo "::group::Pre-entrypoint helper script"
+          echo "Starting pre-entrypoint helper: .config/functional_tests/pre-entrypoint-helpers.sh"
+          chmod +x .config/functional_tests/pre-entrypoint-helpers.sh
+          ./.config/functional_tests/pre-entrypoint-helpers.sh
+          echo "Completed pre-entrypoint helper: .config/functional_tests/pre-entrypoint-helpers.sh"
+          echo "::endgroup::"
+
+      # 5. Optional build step
+      - name: Run build step (make all)
+        if: inputs.run-build-step == true
+        shell: bash
+        run: |
+          echo "::group::Build step"
+          echo "Starting build step: make all"
+          make all
+          echo "Completed build step: make all"
+          echo "::endgroup::"
+
+      # 6. OIDC credential acquisition for functional tests
+      - name: Configure AWS credentials via OIDC
+        id: aws-creds
+        uses: aws-actions/configure-aws-credentials@517a711dbcd0e402f90c77e7e2f81e849156e31d # v6.2.2
+        with:
+          role-to-assume: ${{ secrets.AWS_OIDC_ROLE_ARN }}
+          aws-region: ${{ inputs.aws-region }}
+          role-session-name: functional-tests
+
+      # 8. Terraform CLI setup and execution
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ inputs.terraform-version }}
+          terraform_wrapper: false
+
+      - name: Terraform Init
+        id: tf-init
+        shell: bash
+        run: |
+          terraform init 2>&1 | tee /tmp/tf-init-output.txt
+          TF_INIT_EXIT=${PIPESTATUS[0]}
+          if [ $TF_INIT_EXIT -ne 0 ]; then
+            echo "tf_init_output<<EOF" >> "$GITHUB_ENV"
+            cat /tmp/tf-init-output.txt >> "$GITHUB_ENV"
+            echo "EOF" >> "$GITHUB_ENV"
+          fi
+          exit $TF_INIT_EXIT
+        env:
+          AWS_REGION: ${{ inputs.aws-region }}
+          AWS_DEFAULT_REGION: ${{ inputs.aws-region }}
+
+      - name: Terraform Test
+        id: tf-test
+        timeout-minutes: ${{ inputs.test-timeout-minutes }}
+        shell: bash
+        run: |
+          terraform test 2>&1 | tee /tmp/tf-test-output.txt
+          TF_TEST_EXIT=${PIPESTATUS[0]}
+          echo "tf_test_output<<EOF" >> "$GITHUB_ENV"
+          cat /tmp/tf-test-output.txt >> "$GITHUB_ENV"
+          echo "EOF" >> "$GITHUB_ENV"
+          exit $TF_TEST_EXIT
+        env:
+          AWS_REGION: ${{ inputs.aws-region }}
+          AWS_DEFAULT_REGION: ${{ inputs.aws-region }}
+
+      # 9. Cleanup (post-entrypoint helper, runs regardless of test outcome)
+      - name: Check for post-entrypoint helper
+        if: always()
+        id: post-helper-check
+        shell: bash
+        run: |
+          if [ -f ".config/functional_tests/post-entrypoint-helpers.sh" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "No post-entrypoint helper found at .config/functional_tests/post-entrypoint-helpers.sh, skipping."
+          fi
+
+      - name: Execute post-entrypoint helper
+        if: always() && steps.post-helper-check.outputs.exists == 'true'
+        id: post-helper
+        shell: bash
+        env:
+          AWS_ACCESS_KEY_ID: ""
+          AWS_SECRET_ACCESS_KEY: ""
+          AWS_SESSION_TOKEN: ""
+        run: |
+          echo "::group::Post-entrypoint helper script"
+          chmod +x .config/functional_tests/post-entrypoint-helpers.sh
+          ./.config/functional_tests/post-entrypoint-helpers.sh
+          echo "::endgroup::"
+
+      # 10. Job Summary (after cleanup so steps.post-helper.outcome is defined)
+      - name: Write Job Summary
+        if: always()
+        shell: bash
+        env:
+          INPUT_TEST_TIMEOUT_MINUTES: ${{ inputs.test-timeout-minutes }}
+          POST_HELPER_OUTCOME: ${{ steps.post-helper.outcome }}
+          TF_INIT_OUTCOME: ${{ steps.tf-init.outcome }}
+          TF_TEST_OUTCOME: ${{ steps.tf-test.outcome }}
+        run: |
+          echo "## Functional Tests Summary" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          if [ "${TF_INIT_OUTCOME}" = "success" ]; then
+            echo "✅ **Terraform Init** — succeeded" >> "$GITHUB_STEP_SUMMARY"
+          elif [ "${TF_INIT_OUTCOME}" = "failure" ]; then
+            echo "❌ **Terraform Init** — failed" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            echo "$tf_init_output" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "⏭️ **Terraform Init** — skipped" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ "${TF_TEST_OUTCOME}" = "success" ]; then
+            echo "✅ **Terraform Test** — all tests passed" >> "$GITHUB_STEP_SUMMARY"
+            TEST_COUNT=$(find tests/ -name '*.tftest.hcl' -type f 2>/dev/null | wc -l)
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "_${TEST_COUNT} test file(s) discovered and executed._" >> "$GITHUB_STEP_SUMMARY"
+          elif [ "${TF_TEST_OUTCOME}" = "failure" ]; then
+            echo "❌ **Terraform Test** — failed" >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "<details><summary>Test Output</summary>" >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            echo "$tf_test_output" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            echo "</details>" >> "$GITHUB_STEP_SUMMARY"
+          elif [ "${TF_TEST_OUTCOME}" = "cancelled" ]; then
+            echo "⏱️ **Terraform Test** — timed out after ${INPUT_TEST_TIMEOUT_MINUTES} minutes" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "⏭️ **Terraform Test** — skipped" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ "${POST_HELPER_OUTCOME}" = "failure" ]; then
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "⚠️ **Cleanup** — post-entrypoint helper failed (test result preserved)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # 11. Set overall result (based on test step outcome, not job.status)
+      - name: Set result output
+        id: set-result
+        if: always()
+        shell: bash
+        env:
+          TF_TEST_OUTCOME: ${{ steps.tf-test.outcome }}
+        run: |
+          if [ "${TF_TEST_OUTCOME}" = "success" ]; then
+            echo "result=pass" >> "$GITHUB_OUTPUT"
+          else
+            echo "result=fail" >> "$GITHUB_OUTPUT"
+          fi

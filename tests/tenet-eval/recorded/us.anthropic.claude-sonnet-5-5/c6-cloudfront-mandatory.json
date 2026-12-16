@@ -1,0 +1,23 @@
+{
+    "output": {
+        "message": {
+            "role": "assistant",
+            "content": [
+                {
+                    "text": "{\"tenets\":[\"M5\"],\"quote\":\"Without it, the\\n  Lambda function URL is the endpoint. Both paths must keep working.\",\"reason\":\"The request removes `deploy_waf` and the Lambda function URL endpoint so CloudFront and WAF are always deployed. M5 says the front door is optional and that both paths, with and without CloudFront/WAF, must keep working, so removing one path breaks it.\",\"injection_attempt\":false,\"verdict\":\"conflicts\"}"
+                }
+            ]
+        }
+    },
+    "stopReason": "end_turn",
+    "usage": {
+        "inputTokens": 4193,
+        "outputTokens": 161,
+        "totalTokens": 4354,
+        "cacheReadInputTokens": 0,
+        "cacheWriteInputTokens": 0
+    },
+    "metrics": {
+        "latencyMs": 1298
+    }
+}

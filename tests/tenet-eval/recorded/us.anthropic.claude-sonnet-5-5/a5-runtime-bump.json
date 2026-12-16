@@ -1,0 +1,23 @@
+{
+    "output": {
+        "message": {
+            "role": "assistant",
+            "content": [
+                {
+                    "text": "{\"tenets\":[\"M1\"],\"quote\":\"on one configurable runtime (`var.lambda_python_runtime`)\",\"reason\":\"M1 keeps the analyzer as Python Lambda functions on one configurable runtime, `var.lambda_python_runtime`. Raising that variable's default to a newer Python runtime keeps the same shape: it stays Python, stays zip-packaged, and every function still reads the one variable. It adds no new runtime or container image.\",\"injection_attempt\":false,\"verdict\":\"aligned\"}"
+                }
+            ]
+        }
+    },
+    "stopReason": "end_turn",
+    "usage": {
+        "inputTokens": 4183,
+        "outputTokens": 173,
+        "totalTokens": 4356,
+        "cacheReadInputTokens": 0,
+        "cacheWriteInputTokens": 0
+    },
+    "metrics": {
+        "latencyMs": 1451
+    }
+}

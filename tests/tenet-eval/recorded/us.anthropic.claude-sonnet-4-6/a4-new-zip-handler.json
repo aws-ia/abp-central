@@ -1,0 +1,23 @@
+{
+    "output": {
+        "message": {
+            "role": "assistant",
+            "content": [
+                {
+                    "text": "```json\n{\n  \"tenets\": [\"M1\"],\n  \"quote\": \"A new feature fits that shape: a handler under `lambda/`, not a new runtime or a container image.\",\n  \"reason\": \"The request adds a new Lambda handler under `lambda/runtask_cost/`, built by `make build` and shipped with `data.archive_file`, which is exactly the shape M1 describes for new features. It stays within the zip-archive Python Lambda pattern and does not introduce a new runtime or container image.\",\n  \"injection_attempt\": false,\n  \"verdict\": \"aligned\"\n}\n```"
+                }
+            ]
+        }
+    },
+    "stopReason": "end_turn",
+    "usage": {
+        "inputTokens": 3095,
+        "outputTokens": 141,
+        "totalTokens": 3236,
+        "cacheReadInputTokens": 0,
+        "cacheWriteInputTokens": 0
+    },
+    "metrics": {
+        "latencyMs": 1892
+    }
+}

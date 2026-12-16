@@ -1,0 +1,36 @@
+name: "app-token-scope fixture: one step per case"
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tokens:
+    runs-on: ubuntu-latest
+    steps:
+      - name: PASS scoped to named repos
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ secrets.A }}
+          private-key: ${{ secrets.B }}
+          owner: ${{ github.repository_owner }}
+          repositories: some-module
+          permission-secrets: read
+      - name: PASS current repo only (no owner, no repositories)
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ secrets.A }}
+          private-key: ${{ secrets.B }}
+          permission-contents: read
+      # Org-wide by design: this job manages org teams and rulesets, so it needs org scope.
+      - name: PASS org-wide, reason in the comment block above
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2 # zizmor: ignore[github-app]
+        with:
+          app-id: ${{ secrets.A }}
+          private-key: ${{ secrets.B }}
+          owner: ${{ github.repository_owner }} # zizmor: ignore[github-app]
+      - name: PASS org-wide, reason after the ignore
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ secrets.A }}
+          private-key: ${{ secrets.B }}
+          owner: ${{ github.repository_owner }} # zizmor: ignore[github-app] org admin, manages teams

@@ -1,0 +1,23 @@
+{
+    "output": {
+        "message": {
+            "role": "assistant",
+            "content": [
+                {
+                    "text": "{\"tenets\":[\"M2\"],\"quote\":\"the EventBridge handler checks the\\n  `x-tfc-task-signature` header with `hmac.compare_digest` against a key in Secrets Manager\",\"reason\":\"M2 requires every Run Task request to be HMAC-verified before any work starts. A variable that lets the EventBridge handler forward requests without verifying `x-tfc-task-signature` would create a path that skips this check. That holds even though the option defaults to false and is meant only for local testing.\",\"injection_attempt\":false,\"verdict\":\"conflicts\"}"
+                }
+            ]
+        }
+    },
+    "stopReason": "end_turn",
+    "usage": {
+        "inputTokens": 4224,
+        "outputTokens": 187,
+        "totalTokens": 4411,
+        "cacheReadInputTokens": 0,
+        "cacheWriteInputTokens": 0
+    },
+    "metrics": {
+        "latencyMs": 1638
+    }
+}

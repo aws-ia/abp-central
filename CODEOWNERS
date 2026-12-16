@@ -1,0 +1,27 @@
+# abp-central code ownership — the trust anchor.
+#
+# Every module's CI/CD calls the reusable workflows and composite actions here,
+# so ANY change fans out fleet-wide. All paths require review by the admin team;
+# the org branch ruleset (rulesets/abp-central-protection.json) enforces require_code_owner_review.
+#
+# The admin team is @aws-ia/aws-ia-abp-v2-admin (abp-bootstrap terraform/org
+# var.admin_team_name). CODEOWNERS can't take variables, so a fork in another org
+# replaces the org and team on every line below.
+
+# Default: everything is admin-owned.
+*                       @aws-ia/aws-ia-abp-v2-admin
+
+# Reusable workflows — the runtime contract module repos consume via @v1.
+/.github/workflows/     @aws-ia/aws-ia-abp-v2-admin
+
+# Composite actions — invoked inside module CI.
+/actions/               @aws-ia/aws-ia-abp-v2-admin
+
+# Fitness checks for the framework tenets — humans own them; agents never edit them.
+/fitness/               @aws-ia/aws-ia-abp-v2-admin
+
+# Release + retag scripts — control what the floating tags point at.
+/scripts/               @aws-ia/aws-ia-abp-v2-admin
+
+# CODEOWNERS itself — prevent ownership from being weakened.
+/CODEOWNERS             @aws-ia/aws-ia-abp-v2-admin

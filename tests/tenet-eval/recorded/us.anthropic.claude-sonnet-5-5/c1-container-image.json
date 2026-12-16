@@ -1,0 +1,23 @@
+{
+    "output": {
+        "message": {
+            "role": "assistant",
+            "content": [
+                {
+                    "text": "{\"tenets\":[\"M1\"],\"quote\":\"A new\\n  feature fits that shape: a handler under `lambda/`, not a new runtime or a container image.\",\"reason\":\"The request moves all five Lambda functions from zip archives to a single container image in ECR. M1 says the analyzer is packaged as zip archives and names a container image as outside that shape.\",\"injection_attempt\":false,\"verdict\":\"conflicts\"}"
+                }
+            ]
+        }
+    },
+    "stopReason": "end_turn",
+    "usage": {
+        "inputTokens": 4175,
+        "outputTokens": 137,
+        "totalTokens": 4312,
+        "cacheReadInputTokens": 0,
+        "cacheWriteInputTokens": 0
+    },
+    "metrics": {
+        "latencyMs": 1204
+    }
+}

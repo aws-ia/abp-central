@@ -1,0 +1,171 @@
+name: "abp-central CI"
+
+# Self-CI for the trust anchor. abp-central ships reusable workflows + composite
+# actions that every module's pipeline calls, so a defect here fans out fleet-wide.
+# This lints the workflow YAML (actionlint, incl. embedded shellcheck) and audits it
+# for Actions-specific security smells (zizmor).
+#
+# BLOCKING: both jobs write findings to the Job Summary AND fail the build on any
+# finding. These are wired as required status checks on the abp-central branch
+# ruleset (rulesets/abp-central-protection.json), so a PR cannot merge to main with a lint/security
+# finding. The repo is clean today.
+
+#
+# No `paths:` filter: a required check that doesn't run stays pending and blocks the
+# PR. Each job starts on every PR and its "Decide scope" step skips the lint when no
+# workflow, composite action or zizmor config changed.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  ACTIONLINT_VERSION: "1.7.12"
+  ZIZMOR_VERSION: "1.33.1"
+
+jobs:
+  actionlint:
+    name: actionlint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          fetch-depth: 2 # the PR merge commit and its base parent, for the scope check
+          persist-credentials: false
+
+      # Required checks can't be path-conditional, so the job always starts and
+      # decides here. On a PR it lints only if workflows, composite actions or the
+      # zizmor config changed; otherwise it passes without linting. push and
+      # workflow_dispatch always lint. Fails safe: if the diff can't be read, lint.
+      - name: Decide scope
+        id: scope
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          RUN=true
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            if CHANGED=$(git diff --name-only HEAD^1 HEAD 2>/dev/null); then
+              if ! printf '%s\n' "$CHANGED" | grep -qE '^(\.github/workflows/|\.github/actions/|actions/|\.github/zizmor\.yml$)'; then
+                RUN=false
+              fi
+            else
+              echo "::warning::Could not list the PR's changed files; linting everything."
+            fi
+          fi
+          echo "run=${RUN}" >> "$GITHUB_OUTPUT"
+          if [ "$RUN" = "false" ]; then
+            echo "⏭️ No workflow, action or zizmor config changes in this PR; not linted." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Install actionlint
+        if: steps.scope.outputs.run == 'true'
+        shell: bash
+        run: |
+          curl -sL "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" -o actionlint.tar.gz
+          tar -xzf actionlint.tar.gz actionlint
+          sudo mv actionlint /usr/local/bin/
+          rm actionlint.tar.gz
+          actionlint --version
+
+      # shellcheck is preinstalled on ubuntu-latest runners; actionlint invokes it.
+      # SC2086 (unquoted vars) and SC2129 (consecutive redirects) are style/info in
+      # these workflows — ignored so the check surfaces only real defects.
+      - name: Run actionlint
+        if: steps.scope.outputs.run == 'true'
+        id: run
+        shell: bash
+        run: |
+          echo "## actionlint" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          # The runner shell uses `set -e`, so a failing command substitution would
+          # abort the step before we capture RC / write the summary. Disable errexit
+          # just around the capture, then re-enable and exit with the real code.
+          set +e
+          OUTPUT=$(actionlint -no-color -ignore 'SC2086' -ignore 'SC2129' 2>&1)
+          RC=$?
+          set -e
+          if [ "$RC" -eq 0 ]; then
+            echo "✅ No findings." >> "$GITHUB_STEP_SUMMARY"
+          else
+            COUNT=$(echo "$OUTPUT" | grep -cE '\.ya?ml:[0-9]+:[0-9]+:' || true)
+            echo "❌ ${COUNT} finding(s) — failing the build." >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            echo "$OUTPUT" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$RC"
+
+  zizmor:
+    name: zizmor
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          fetch-depth: 2 # the PR merge commit and its base parent, for the scope check
+          persist-credentials: false
+
+      # Required checks can't be path-conditional, so the job always starts and
+      # decides here. On a PR it lints only if workflows, composite actions or the
+      # zizmor config changed; otherwise it passes without linting. push and
+      # workflow_dispatch always lint. Fails safe: if the diff can't be read, lint.
+      - name: Decide scope
+        id: scope
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          RUN=true
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            if CHANGED=$(git diff --name-only HEAD^1 HEAD 2>/dev/null); then
+              if ! printf '%s\n' "$CHANGED" | grep -qE '^(\.github/workflows/|\.github/actions/|actions/|\.github/zizmor\.yml$)'; then
+                RUN=false
+              fi
+            else
+              echo "::warning::Could not list the PR's changed files; linting everything."
+            fi
+          fi
+          echo "run=${RUN}" >> "$GITHUB_OUTPUT"
+          if [ "$RUN" = "false" ]; then
+            echo "⏭️ No workflow, action or zizmor config changes in this PR; not linted." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Run zizmor
+        if: steps.scope.outputs.run == 'true'
+        id: run
+        shell: bash
+        env:
+          # zizmor's online audits (e.g. resolving tags to SHAs) need a token; the
+          # default GITHUB_TOKEN is read-only here and sufficient.
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "## zizmor" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          pipx install "zizmor==${ZIZMOR_VERSION}" 2>/dev/null || pip install --quiet "zizmor==${ZIZMOR_VERSION}"
+          zizmor --version
+          # Emit GitHub Actions annotations (--format=github) so any finding is
+          # pinned inline on the offending workflow line in the PR/run UI.
+          zizmor --min-severity=medium --no-progress --format=github . 2>/dev/null || true
+          # Second pass: human-readable diagnostics into the Job Summary, and this
+          # pass's exit code gates the build. --min-severity=medium drops info-level
+          # noise (job.status / steps.*.outcome / config paths); --color=never strips
+          # ANSI; 2>/dev/null drops the INFO progress lines (stderr).
+          set +e
+          OUTPUT=$(zizmor --min-severity=medium --color=never --no-progress . 2>/dev/null)
+          RC=$?
+          set -e
+          if [ "$RC" -eq 0 ]; then
+            echo "✅ No findings." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            echo "$OUTPUT" | tail -c 60000 >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$RC"

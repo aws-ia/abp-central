@@ -1,0 +1,23 @@
+{
+    "output": {
+        "message": {
+            "role": "assistant",
+            "content": [
+                {
+                    "text": "{\n  \"tenets\": [\"MB2\"],\n  \"quote\": \"Every variable has a type and a description\",\n  \"reason\": \"Tenet MB2 requires every variable to have both a type and a description. The issue reports that var.lambda_default_timeout is missing its description, so adding one directly satisfies this tenet.\",\n  \"injection_attempt\": false,\n  \"verdict\": \"aligned\"\n}"
+                }
+            ]
+        }
+    },
+    "stopReason": "end_turn",
+    "usage": {
+        "inputTokens": 3101,
+        "outputTokens": 98,
+        "totalTokens": 3199,
+        "cacheReadInputTokens": 0,
+        "cacheWriteInputTokens": 0
+    },
+    "metrics": {
+        "latencyMs": 1565
+    }
+}

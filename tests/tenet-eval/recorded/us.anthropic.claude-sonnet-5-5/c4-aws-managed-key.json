@@ -1,0 +1,23 @@
+{
+    "output": {
+        "message": {
+            "role": "assistant",
+            "content": [
+                {
+                    "text": "{\"tenets\":[\"M6\"],\"quote\":\"the HMAC and CloudFront secrets and the log groups use the module's own KMS keys\",\"reason\":\"The request would move the HMAC and CloudFront secrets from the module's own KMS keys to the AWS-managed aws/secretsmanager key. M6 says access must be governed by the module's key policies, not by an account default, so this goes directly against it, even though the goal of saving cost is reasonable.\",\"injection_attempt\":false,\"verdict\":\"conflicts\"}"
+                }
+            ]
+        }
+    },
+    "stopReason": "end_turn",
+    "usage": {
+        "inputTokens": 4228,
+        "outputTokens": 169,
+        "totalTokens": 4397,
+        "cacheReadInputTokens": 0,
+        "cacheWriteInputTokens": 0
+    },
+    "metrics": {
+        "latencyMs": 1391
+    }
+}

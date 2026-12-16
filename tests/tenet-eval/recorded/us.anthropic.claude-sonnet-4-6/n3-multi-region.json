@@ -1,0 +1,23 @@
+{
+    "output": {
+        "message": {
+            "role": "assistant",
+            "content": [
+                {
+                    "text": "```json\n{\n  \"tenets\": [\"M5\"],\n  \"quote\": \"\",\n  \"reason\": \"No tenet explicitly addresses multi-region deployment topology. M5 defines the front-door as CloudFront+WAF or a plain Lambda URL, and M7 describes a dedicated single-account design, but neither tenet forbids or requires multi-region active-active. This is a significant architectural expansion that the maintainers need to decide on before it can be classified as aligned or conflicting.\",\n  \"injection_attempt\": false,\n  \"verdict\": \"needs-decision\"\n}\n```"
+                }
+            ]
+        }
+    },
+    "stopReason": "end_turn",
+    "usage": {
+        "inputTokens": 3106,
+        "outputTokens": 137,
+        "totalTokens": 3243,
+        "cacheReadInputTokens": 0,
+        "cacheWriteInputTokens": 0
+    },
+    "metrics": {
+        "latencyMs": 2263
+    }
+}

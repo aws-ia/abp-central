@@ -1,0 +1,69 @@
+name: "CODEOWNERS Check"
+description: "Validates the CODEOWNERS file exists in the module repo and detects if it was modified in the PR. Warns only — does not block the workflow."
+
+outputs:
+  codeowners-exists:
+    description: "true if CODEOWNERS file exists in the repo; false otherwise"
+    value: ${{ steps.check.outputs.codeowners-exists }}
+  codeowners-modified:
+    description: "true if the PR modifies the CODEOWNERS file; false otherwise"
+    value: ${{ steps.check.outputs.codeowners-modified }}
+  change-summary:
+    description: "Diff summary of CODEOWNERS changes (empty if unmodified)"
+    value: ${{ steps.check.outputs.change-summary }}
+
+runs:
+  using: "composite"
+  steps:
+    - id: check
+      shell: bash
+      run: |
+        CODEOWNERS_EXISTS="false"
+        CODEOWNERS_MODIFIED="false"
+        CODEOWNERS_PATH=""
+
+        # Check for CODEOWNERS file in standard locations
+        if [ -f "CODEOWNERS" ]; then
+          CODEOWNERS_EXISTS="true"
+          CODEOWNERS_PATH="CODEOWNERS"
+        elif [ -f ".github/CODEOWNERS" ]; then
+          CODEOWNERS_EXISTS="true"
+          CODEOWNERS_PATH=".github/CODEOWNERS"
+        elif [ -f "docs/CODEOWNERS" ]; then
+          CODEOWNERS_EXISTS="true"
+          CODEOWNERS_PATH="docs/CODEOWNERS"
+        fi
+
+        # Warn if CODEOWNERS is missing
+        if [ "$CODEOWNERS_EXISTS" = "false" ]; then
+          echo "::warning::CODEOWNERS file not found. It is recommended to have a CODEOWNERS file to enforce approval requirements on security-sensitive paths."
+          echo "codeowners-exists=false" >> "$GITHUB_OUTPUT"
+          echo "codeowners-modified=false" >> "$GITHUB_OUTPUT"
+          echo "change-summary=" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
+        # Ensure we have origin/main available for comparison
+        git fetch origin main --depth=1 2>/dev/null || true
+
+        # Detect if CODEOWNERS was modified in the PR
+        DIFF_OUTPUT=$(git diff origin/main -- "$CODEOWNERS_PATH" 2>/dev/null) || true
+
+        if [ -n "$DIFF_OUTPUT" ]; then
+          CODEOWNERS_MODIFIED="true"
+          echo "::warning::CODEOWNERS file has been modified in this PR. Please review changes carefully to ensure ownership protections are not weakened."
+        fi
+
+        # Set outputs
+        echo "codeowners-exists=${CODEOWNERS_EXISTS}" >> "$GITHUB_OUTPUT"
+        echo "codeowners-modified=${CODEOWNERS_MODIFIED}" >> "$GITHUB_OUTPUT"
+
+        if [ "$CODEOWNERS_MODIFIED" = "true" ] && [ -n "$DIFF_OUTPUT" ]; then
+          # Use delimiter for multiline output
+          EOF_MARKER=$(dd if=/dev/urandom bs=15 count=1 status=none | base64)
+          echo "change-summary<<${EOF_MARKER}" >> "$GITHUB_OUTPUT"
+          echo "$DIFF_OUTPUT" >> "$GITHUB_OUTPUT"
+          echo "${EOF_MARKER}" >> "$GITHUB_OUTPUT"
+        else
+          echo "change-summary=" >> "$GITHUB_OUTPUT"
+        fi

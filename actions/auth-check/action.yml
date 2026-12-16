@@ -1,0 +1,41 @@
+name: "AI Workflow Authorization Check"
+description: "Fails the job unless the comment author is a trusted human (org owner/member/collaborator, or admin/maintain/write on the repo). Runs before any AWS or Bedrock step."
+
+# A composite action, not a script under .github/scripts/: the AI workflows are reusable
+# workflows that run in the CALLER's workspace (the module repo), where abp-central's
+# files don't exist. GitHub downloads an action's own directory, so auth-check.sh
+# travels with it. Logic and tests: auth-check.sh, tests/test_auth_check.bats.
+
+inputs:
+  token:
+    description: "Token for the permission-API fallback (the workflow's Claude App token)"
+    required: true
+  repository:
+    description: "owner/repo the comment was made on (github.repository)"
+    required: true
+  actor:
+    description: "Comment author login (github.event.comment.user.login)"
+    required: false
+    default: ""
+  association:
+    description: "Comment author_association (github.event.comment.author_association)"
+    required: false
+    default: ""
+  event-name:
+    description: "github.event_name"
+    required: true
+
+runs:
+  using: "composite"
+  steps:
+    - shell: bash
+      # Inputs pass through env, never inline ${{ }} in the script (zizmor
+      # template-injection): the actor and association come from a comment event.
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        REPO: ${{ inputs.repository }}
+        ACTOR: ${{ inputs.actor }}
+        ASSOC: ${{ inputs.association }}
+        EVENT_NAME: ${{ inputs.event-name }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: bash "${ACTION_PATH}/auth-check.sh"

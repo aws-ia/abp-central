@@ -1,0 +1,19 @@
+# zizmor configuration for abp-central (the trust anchor).
+# https://docs.zizmor.sh/configuration/
+#
+# This config encodes the SHA-pinning policy (below). Info-level noise
+# (template-injection on non-attacker-controllable expressions like
+# `job.status` / `steps.*.outcome`) is filtered at the CI invocation via
+# `zizmor --min-severity=medium` (see .github/workflows/ci.yml), not here —
+# the flag drops the whole info tier while keeping real error/warning findings.
+# See rulesets/abp-central-protection.json (required checks).
+
+rules:
+  unpinned-uses:
+    config:
+      policies:
+        # Our own same-repo composite actions are versioned by the tag ruleset
+        # (P0.2) — a moved tag is a separate, protected concern. Ref-pin is fine.
+        "aws-ia/abp-central/*": ref-pin
+        # Everything third-party must be pinned to a full commit SHA.
+        "*": hash-pin

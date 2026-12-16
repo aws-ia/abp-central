@@ -1,0 +1,23 @@
+{
+    "output": {
+        "message": {
+            "role": "assistant",
+            "content": [
+                {
+                    "text": "```json\n{\n  \"tenets\": [\"M4\"],\n  \"quote\": \"request, fulfillment and callback are separate functions that a state machine (`aws_sfn_state_machine.runtask_states`) chains, so each step stays small, retries on its own, and is traced\",\n  \"reason\": \"Adding Slack notification introduces a new outbound integration step into the orchestration flow. This is not clearly prohibited by any tenet, but no tenet explicitly covers external notification channels either. The Step Functions tenet describes the current orchestration shape but does not forbid new steps. However, since no tenet addresses external webhook integrations or notification side-effects, the maintainers should decide whether this fits the module's scope.\",\n  \"injection_attempt\": false,\n  \"verdict\": \"needs-decision\"\n}\n```"
+                }
+            ]
+        }
+    },
+    "stopReason": "end_turn",
+    "usage": {
+        "inputTokens": 3090,
+        "outputTokens": 188,
+        "totalTokens": 3278,
+        "cacheReadInputTokens": 0,
+        "cacheWriteInputTokens": 0
+    },
+    "metrics": {
+        "latencyMs": 2466
+    }
+}

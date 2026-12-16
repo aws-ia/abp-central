@@ -1,0 +1,147 @@
+name: "Suppression Diff"
+description: "Compares .config/.checkov.yml and .config/.tflint.hcl between the PR branch and origin/main to detect weakened security suppressions."
+
+outputs:
+  suppression-weakened:
+    description: "true if new skip rules added, checks removed, or exclusion patterns broadened; false otherwise"
+    value: ${{ steps.diff.outputs.suppression-weakened }}
+  diff-summary:
+    description: "Structured diff summary of suppression changes (empty if no weakening detected)"
+    value: ${{ steps.diff.outputs.diff-summary }}
+
+runs:
+  using: "composite"
+  steps:
+    - id: diff
+      shell: bash
+      run: |
+        SUPPRESSION_FILES=".config/.checkov.yml .config/.tflint.hcl"
+        WEAKENED="false"
+        SUMMARY=""
+
+        # Ensure we have origin/main available for comparison
+        git fetch origin main --depth=1 2>/dev/null || true
+
+        for FILE in $SUPPRESSION_FILES; do
+          FILE_EXISTS_PR="false"
+          FILE_EXISTS_MAIN="false"
+
+          # Check if file exists in PR branch (current working tree)
+          if [ -f "$FILE" ]; then
+            FILE_EXISTS_PR="true"
+          fi
+
+          # Check if file exists on origin/main
+          if git show origin/main:"$FILE" >/dev/null 2>&1; then
+            FILE_EXISTS_MAIN="true"
+          fi
+
+          # Edge case: file exists only in PR — new suppressions added (weakening)
+          if [ "$FILE_EXISTS_PR" = "true" ] && [ "$FILE_EXISTS_MAIN" = "false" ]; then
+            WEAKENED="true"
+            SUMMARY="${SUMMARY}${FILE}: New suppression file added in PR (not present on main)\n"
+            continue
+          fi
+
+          # Edge case: file deleted in PR — flagged as significant change
+          if [ "$FILE_EXISTS_PR" = "false" ] && [ "$FILE_EXISTS_MAIN" = "true" ]; then
+            WEAKENED="true"
+            SUMMARY="${SUMMARY}${FILE}: Suppression file deleted in PR (significant change)\n"
+            continue
+          fi
+
+          # If file doesn't exist in either branch, skip
+          if [ "$FILE_EXISTS_PR" = "false" ] && [ "$FILE_EXISTS_MAIN" = "false" ]; then
+            continue
+          fi
+
+          # Get the diff between origin/main and current branch
+          DIFF_OUTPUT=$(git diff origin/main -- "$FILE" 2>&1) || {
+            # Edge case: unparseable diff — conservative true
+            WEAKENED="true"
+            SUMMARY="${SUMMARY}${FILE}: Unable to parse diff (conservative flag)\n"
+            continue
+          }
+
+          # No changes detected
+          if [ -z "$DIFF_OUTPUT" ]; then
+            continue
+          fi
+
+          # Analyze added lines for weakening patterns
+          ADDED_LINES=$(echo "$DIFF_OUTPUT" | grep "^+" | grep -v "^+++" || true)
+
+          FILE_WEAKENED="false"
+          FILE_DETAILS=""
+
+          if echo "$FILE" | grep -q "\.checkov\.yml$"; then
+            # Checkov patterns: added skip-check entries
+            ADDED_SKIPS=$(echo "$ADDED_LINES" | grep -iE "^\+\s*-\s*CKV" || true)
+            if [ -n "$ADDED_SKIPS" ]; then
+              FILE_WEAKENED="true"
+              FILE_DETAILS="${FILE_DETAILS}  Added skip-check entries:\n$(echo "$ADDED_SKIPS" | sed 's/^+/    /')\n"
+            fi
+
+            # Checkov patterns: added skip-framework entries or soft-fail
+            ADDED_SOFTFAIL=$(echo "$ADDED_LINES" | grep -iE "^\+(soft-fail|soft_fail)" || true)
+            if [ -n "$ADDED_SOFTFAIL" ]; then
+              FILE_WEAKENED="true"
+              FILE_DETAILS="${FILE_DETAILS}  Added soft-fail configuration\n"
+            fi
+
+            # Check for removed check entries (lines removed from 'check:' list)
+            REMOVED_LINES=$(echo "$DIFF_OUTPUT" | grep "^-" | grep -v "^---" || true)
+            REMOVED_CHECKS=$(echo "$REMOVED_LINES" | grep -iE "^\-\s*-\s*CKV" || true)
+            # Only flag if checks were removed from a 'check:' section (not skip-check)
+            if [ -n "$REMOVED_CHECKS" ]; then
+              # Verify these are from a 'check:' section by looking at context
+              CHECK_SECTION_REMOVED=$(echo "$DIFF_OUTPUT" | grep -B5 "^-.*CKV" | grep -E "^\s*check:" || true)
+              if [ -n "$CHECK_SECTION_REMOVED" ]; then
+                FILE_WEAKENED="true"
+                FILE_DETAILS="${FILE_DETAILS}  Removed explicit check entries:\n$(echo "$REMOVED_CHECKS" | sed 's/^-/    /')\n"
+              fi
+            fi
+          fi
+
+          if echo "$FILE" | grep -q "\.tflint\.hcl$"; then
+            # tflint patterns: rules disabled (enabled = false added)
+            DISABLED_RULES=$(echo "$ADDED_LINES" | grep -iE "^\+\s*enabled\s*=\s*false" || true)
+            if [ -n "$DISABLED_RULES" ]; then
+              FILE_WEAKENED="true"
+              FILE_DETAILS="${FILE_DETAILS}  Rules disabled (enabled = false):\n$(echo "$DISABLED_RULES" | sed 's/^+/    /')\n"
+            fi
+
+            # tflint patterns: check for removed rule blocks (entire rule removed)
+            REMOVED_RULES=$(echo "$DIFF_OUTPUT" | grep "^-" | grep -v "^---" | grep -iE "^\-\s*rule\s" || true)
+            if [ -n "$REMOVED_RULES" ]; then
+              FILE_WEAKENED="true"
+              FILE_DETAILS="${FILE_DETAILS}  Rule blocks removed:\n$(echo "$REMOVED_RULES" | sed 's/^-/    /')\n"
+            fi
+
+            # tflint patterns: plugin disabled
+            DISABLED_PLUGINS=$(echo "$ADDED_LINES" | grep -iE "^\+\s*enabled\s*=\s*false" || true)
+            # Check context for plugin blocks
+            PLUGIN_CONTEXT=$(echo "$DIFF_OUTPUT" | grep -B3 "+.*enabled.*=.*false" | grep "plugin" || true)
+            if [ -n "$PLUGIN_CONTEXT" ] && [ -n "$DISABLED_PLUGINS" ]; then
+              FILE_DETAILS="${FILE_DETAILS}  Plugin potentially disabled\n"
+            fi
+          fi
+
+          if [ "$FILE_WEAKENED" = "true" ]; then
+            WEAKENED="true"
+            SUMMARY="${SUMMARY}${FILE}:\n${FILE_DETAILS}"
+          fi
+        done
+
+        # Set outputs
+        echo "suppression-weakened=${WEAKENED}" >> "$GITHUB_OUTPUT"
+
+        if [ "$WEAKENED" = "true" ] && [ -n "$SUMMARY" ]; then
+          # Use delimiter for multiline output
+          EOF_MARKER=$(dd if=/dev/urandom bs=15 count=1 status=none | base64)
+          echo "diff-summary<<${EOF_MARKER}" >> "$GITHUB_OUTPUT"
+          echo -e "$SUMMARY" >> "$GITHUB_OUTPUT"
+          echo "${EOF_MARKER}" >> "$GITHUB_OUTPUT"
+        else
+          echo "diff-summary=" >> "$GITHUB_OUTPUT"
+        fi

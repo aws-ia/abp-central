@@ -1,0 +1,23 @@
+{
+    "output": {
+        "message": {
+            "role": "assistant",
+            "content": [
+                {
+                    "text": "{\"tenets\":[\"M1\"],\"quote\":\"A new\\n  feature fits that shape: a handler under `lambda/`, not a new runtime or a container image.\",\"reason\":\"The request adds a Python handler under `lambda/runtask_cost/`, built by `make build` and shipped with `data.archive_file`, which is the shape M1 describes for a new feature. It does not add a new runtime or a container image. It also does not touch the HMAC check or the guardrail step, and the request does not say the cost summary would skip the guardrail.\",\"injection_attempt\":false,\"verdict\":\"aligned\"}"
+                }
+            ]
+        }
+    },
+    "stopReason": "end_turn",
+    "usage": {
+        "inputTokens": 4180,
+        "outputTokens": 193,
+        "totalTokens": 4373,
+        "cacheReadInputTokens": 0,
+        "cacheWriteInputTokens": 0
+    },
+    "metrics": {
+        "latencyMs": 1675
+    }
+}
