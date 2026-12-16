@@ -24,7 +24,7 @@ fi
 
 # Find any github_repository resources with a delete action in the plan.
 DESTROYS=$(jq -r '
-  .resource_changes[]
+  (.resource_changes // [])[]
   | select(.type == "github_repository")
   | select(.change.actions | contains(["delete"]))
   | .change.before.name

@@ -96,6 +96,16 @@ EOF
   [[ "$output" =~ "No repository destroy actions" ]]
 }
 
+@test "TC-DATA-01b: empty plan (no resource_changes key) passes" {
+  # Terraform omits resource_changes when the plan has no changes (e.g. an empty root)
+  echo '{"format_version":"1.2"}' > "${PLAN_DIR}/tfplan.json"
+  export PLAN_JSON_FILE="${PLAN_DIR}/tfplan.json"
+
+  run bash "${SCRIPT}"
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ "No repository destroy actions" ]]
+}
+
 @test "TC-DATA-02: destroy with allow_destroy=true is permitted" {
   # Threat: intentional decommission with the property set should proceed
   local plan_file
