@@ -380,9 +380,8 @@ jobs:
           OUTPUT=$(tflint --force --config "${TFLINT_CONFIG_RESOLVED_PATH}" 2>&1) || true
           echo "$OUTPUT"
           if [ -n "$OUTPUT" ]; then
-            echo "tflint_output<<EOF" >> $GITHUB_ENV
-            echo "$OUTPUT" >> $GITHUB_ENV
-            echo "EOF" >> $GITHUB_ENV
+            delim="EOF_$(openssl rand -hex 8)"
+            { echo "tflint_output<<$delim"; echo "$OUTPUT"; echo "$delim"; } >> "$GITHUB_ENV"
             exit 1
           fi
 
@@ -396,9 +395,8 @@ jobs:
           checkov --config-file "${CHECKOV_CONFIG_RESOLVED_PATH}" 2>&1 | tee /tmp/checkov-output.txt
           CHECKOV_EXIT=${PIPESTATUS[0]}
           if [ $CHECKOV_EXIT -ne 0 ]; then
-            echo "checkov_output<<EOF" >> $GITHUB_ENV
-            cat /tmp/checkov-output.txt >> $GITHUB_ENV
-            echo "EOF" >> $GITHUB_ENV
+            delim="EOF_$(openssl rand -hex 8)"
+            { echo "checkov_output<<$delim"; cat /tmp/checkov-output.txt; echo "$delim"; } >> "$GITHUB_ENV"
             exit $CHECKOV_EXIT
           fi
 
@@ -422,9 +420,8 @@ jobs:
             2>&1 | tee /tmp/ash-output.txt
           ASH_EXIT=${PIPESTATUS[0]}
           if [ $ASH_EXIT -ne 0 ]; then
-            echo "ash_output<<EOF" >> $GITHUB_ENV
-            cat /tmp/ash-output.txt >> $GITHUB_ENV
-            echo "EOF" >> $GITHUB_ENV
+            delim="EOF_$(openssl rand -hex 8)"
+            { echo "ash_output<<$delim"; cat /tmp/ash-output.txt; echo "$delim"; } >> "$GITHUB_ENV"
             exit $ASH_EXIT
           fi
 
@@ -441,9 +438,8 @@ jobs:
           OUTPUT=$(echo "$SHELL_FILES" | xargs shellcheck 2>&1) || true
           echo "$OUTPUT"
           if [ -n "$OUTPUT" ]; then
-            echo "shellcheck_output<<EOF" >> $GITHUB_ENV
-            echo "$OUTPUT" >> $GITHUB_ENV
-            echo "EOF" >> $GITHUB_ENV
+            delim="EOF_$(openssl rand -hex 8)"
+            { echo "shellcheck_output<<$delim"; echo "$OUTPUT"; echo "$delim"; } >> "$GITHUB_ENV"
             exit 1
           fi
 
@@ -456,9 +452,8 @@ jobs:
           OUTPUT=$(mdl --config "${MDLRC_CONFIG_RESOLVED_PATH}" .header.md examples/*/.header.md 2>&1) || true
           echo "$OUTPUT"
           if [ -n "$OUTPUT" ]; then
-            echo "mdl_output<<EOF" >> $GITHUB_ENV
-            echo "$OUTPUT" >> $GITHUB_ENV
-            echo "EOF" >> $GITHUB_ENV
+            delim="EOF_$(openssl rand -hex 8)"
+            { echo "mdl_output<<$delim"; echo "$OUTPUT"; echo "$delim"; } >> "$GITHUB_ENV"
             exit 1
           fi
 
@@ -472,9 +467,8 @@ jobs:
           git add -N README.md
           DIFF=$(git diff --compact-summary 2>&1)
           if [ -n "$DIFF" ]; then
-            echo "tfdocs_diff<<EOF" >> $GITHUB_ENV
-            echo "$DIFF" >> $GITHUB_ENV
-            echo "EOF" >> $GITHUB_ENV
+            delim="EOF_$(openssl rand -hex 8)"
+            { echo "tfdocs_diff<<$delim"; echo "$DIFF"; echo "$delim"; } >> "$GITHUB_ENV"
             echo "::error::terraform-docs diff detected — README.md is out of date"
             exit 1
           fi
@@ -495,9 +489,8 @@ jobs:
             echo "::warning::This PR modifies security-sensitive files (.github/workflows/ or .config/). These changes require CODEOWNERS approval before merge."
             echo "$CHANGED"
             echo "detected=true" >> "$GITHUB_OUTPUT"
-            echo "sensitive_files<<EOF" >> "$GITHUB_ENV"
-            echo "$CHANGED" >> "$GITHUB_ENV"
-            echo "EOF" >> "$GITHUB_ENV"
+            delim="EOF_$(openssl rand -hex 8)"
+            { echo "sensitive_files<<$delim"; echo "$CHANGED"; echo "$delim"; } >> "$GITHUB_ENV"
           else
             echo "detected=false" >> "$GITHUB_OUTPUT"
           fi

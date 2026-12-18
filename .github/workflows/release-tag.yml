@@ -89,10 +89,11 @@ jobs:
           while IFS= read -r line; do
             [ -n "$line" ] && echo "::add-mask::$line"
           done <<< "$PEM"
+          delim="EOF_$(openssl rand -hex 8)"
           {
-            echo "pem<<EOF"
+            echo "pem<<$delim"
             echo "$PEM"
-            echo "EOF"
+            echo "$delim"
           } >> "$GITHUB_OUTPUT"
 
       # This repo only, contents: write only: enough to create or move one tag ref.
