@@ -292,7 +292,7 @@ jobs:
       # person's approval. With the key, the tag is pushed over SSH at the validated
       # commit and the release is created for that existing tag. Without it (a repo
       # not set up yet), the old GITHUB_TOKEN path runs; once the ruleset is active
-      # it is refused. Setup: the platform runbook, "Fork-only contribution".
+      # it is refused. Setup: an ABP platform administrator adds the deploy key and this secret.
       - name: Create GitHub release
         id: release
         shell: bash
@@ -332,7 +332,7 @@ jobs:
             fi
             RELEASE_ARGS=(--verify-tag)
           else
-            echo "::warning::No RELEASE_DEPLOY_KEY in the publication environment: creating the tag with GITHUB_TOKEN. The module-release-tags ruleset refuses this; add the publication environment's RELEASE_DEPLOY_KEY (platform runbook, 'Fork-only contribution')."
+            echo "::warning::No RELEASE_DEPLOY_KEY in the publication environment: creating the tag with GITHUB_TOKEN. The module-release-tags ruleset refuses this; ask an ABP platform administrator to add the repo's write deploy key as the publication environment's RELEASE_DEPLOY_KEY secret."
             RELEASE_ARGS=(--target main)
           fi
 
