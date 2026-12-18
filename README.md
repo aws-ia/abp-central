@@ -228,6 +228,8 @@ Same secrets and Bedrock role as the other AI workflows (the role's trust lists 
 **File:** `.github/workflows/tf-module-publication.yml`
 **Purpose:** Creates a GitHub release from the `VERSION` file on push to `main`.
 
+If `VERSION` is `v0.0.0` (the template placeholder a new module repo starts with), the run ends green with a notice and publishes nothing: no tag, release, attestation or `publication` approval request. To release, bump `VERSION` and add a matching `CHANGELOG.md` entry.
+
 #### Inputs
 
 None required.
@@ -236,13 +238,13 @@ None required.
 
 | Output | Description |
 |--------|-------------|
-| `version` | Published version string read from the `VERSION` file |
+| `version` | Published version string read from the `VERSION` file (empty when nothing was published, e.g. for `v0.0.0`) |
 
 #### Secrets
 
 | Secret | Where | Purpose |
 |--------|-------|---------|
-| `RELEASE_DEPLOY_KEY` | module repo, `publication` **environment** secret (not a repo or org secret) | Private half of the repo's write deploy key. Publication pushes the release tag with it, because the `module-release-tags` org ruleset lets only deploy keys create tags. Optional: without it, the tag is created with `GITHUB_TOKEN`, which that ruleset refuses. Setup: the platform runbook, "Fork-only contribution". |
+| `RELEASE_DEPLOY_KEY` | module repo, `publication` **environment** secret (not a repo or org secret) | Private half of the repo's write deploy key. Publication pushes the release tag with it, because the `module-release-tags` org ruleset lets only deploy keys create tags. Optional: without it, the tag is created with `GITHUB_TOKEN`, which that ruleset refuses. An ABP platform administrator adds the deploy key and this secret when the repo is onboarded. |
 
 The release itself is created with the default `GITHUB_TOKEN` (`gh release create --verify-tag`).
 
@@ -528,8 +530,8 @@ Pre-GA, a breaking change to a workflow interface (an input removed, a required 
 a job or role-assuming workflow file renamed) breaks every module the moment `v1` moves.
 Module callers are never re-baselined, and module `.github/` is locked. So keep interfaces
 backward-compatible: add optional inputs with defaults, and keep job names and file names.
-A second major tag belongs to the post-GA release model that supersedes decision 0005. It
-isn't created ad hoc.
+A second major tag belongs to the post-GA release model that will replace the single floating
+`v1` described above. It isn't created ad hoc.
 
 ## License
 

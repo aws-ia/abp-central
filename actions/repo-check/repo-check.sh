@@ -25,12 +25,11 @@
 
 set -euo pipefail
 
-RUNBOOK="the platform runbook, 'Repo check failed'"
 EXPECTED="${ACTION_PATH:?ACTION_PATH not set}/expected-rules.json"
 CHECK_TAGS="${CHECK_TAGS:-false}"
 
 fail() {
-  echo "::error::repo-check FAILED for ${REPO:-<unset>}: $1. Central workflows run only for governed module repos; see ${RUNBOOK}."
+  echo "::error::repo-check FAILED for ${REPO:-<unset>}: $1. Central workflows run only for governed module repos; ask an ABP platform administrator to onboard this repo or restore its settings."
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     echo "repo-check: **FAIL** — $1" >> "$GITHUB_STEP_SUMMARY"
   fi

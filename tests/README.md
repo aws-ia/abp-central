@@ -61,6 +61,7 @@ check has planted-defect fixtures (`tests/fitness/fixtures/<check>/*.fixture`, s
 | `actions/ai-comment/clean-comment.sh` | `test_ai_clean_comment.bats` (18 tests) |
 | `actions/ai-comment/ai-comment.sh`, `check-tools.sh` | `test_ai_comment.bats` (10 tests), `test_ai_tool_allowlist.bats` (39 tests) |
 | `.github/workflows/tf-module-ai-*.yml` | `test_ai_tool_allowlist.bats` (39 tests) |
+| `.github/workflows/tf-module-publication.yml` | `test_publication_tag_verify.bats` (5 tests), `test_publication_placeholder.bats` (6 tests) |
 
 The AI tests need `jq`, `yq` (v4), `perl` and `git`. They work with macOS's bash 3.2. A
 "must not" check is written `none cmd` or `if cmd; then return 1; fi`, never `! cmd`, and a

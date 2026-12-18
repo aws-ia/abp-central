@@ -208,9 +208,8 @@ jobs:
           terraform init 2>&1 | tee /tmp/tf-init-output.txt
           TF_INIT_EXIT=${PIPESTATUS[0]}
           if [ $TF_INIT_EXIT -ne 0 ]; then
-            echo "tf_init_output<<EOF" >> "$GITHUB_ENV"
-            cat /tmp/tf-init-output.txt >> "$GITHUB_ENV"
-            echo "EOF" >> "$GITHUB_ENV"
+            delim="EOF_$(openssl rand -hex 8)"
+            { echo "tf_init_output<<$delim"; cat /tmp/tf-init-output.txt; echo "$delim"; } >> "$GITHUB_ENV"
           fi
           exit $TF_INIT_EXIT
         env:
@@ -224,9 +223,8 @@ jobs:
         run: |
           terraform test 2>&1 | tee /tmp/tf-test-output.txt
           TF_TEST_EXIT=${PIPESTATUS[0]}
-          echo "tf_test_output<<EOF" >> "$GITHUB_ENV"
-          cat /tmp/tf-test-output.txt >> "$GITHUB_ENV"
-          echo "EOF" >> "$GITHUB_ENV"
+          delim="EOF_$(openssl rand -hex 8)"
+          { echo "tf_test_output<<$delim"; cat /tmp/tf-test-output.txt; echo "$delim"; } >> "$GITHUB_ENV"
           exit $TF_TEST_EXIT
         env:
           AWS_REGION: ${{ inputs.aws-region }}

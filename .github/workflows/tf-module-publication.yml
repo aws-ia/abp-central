@@ -33,6 +33,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag_exists: ${{ steps.tag-check.outputs.tag_exists }}
+      placeholder: ${{ steps.placeholder.outputs.placeholder }}
     steps:
       # Repo property gate: first, before any token, AWS,
       # Bedrock or release step. Fails unless this is a governed module repo (tier=protected,
@@ -104,7 +105,26 @@ jobs:
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "✓ VERSION file valid: ${VERSION}"
 
+      # v0.0.0 is the template's placeholder: a new module repo's first commit carries it, and
+      # the template CHANGELOG starts at v0.0.1. Treat it as "not released yet": skip the release
+      # checks below and the publish job (no tag, release, attestation or approval request), and
+      # end green. Any other version runs every check unchanged.
+      - name: Detect template placeholder version
+        id: placeholder
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if [ "$VERSION" = "v0.0.0" ]; then
+            echo "placeholder=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::VERSION is the template placeholder v0.0.0, nothing to publish. To release, bump VERSION and add a matching CHANGELOG entry."
+          else
+            echo "placeholder=false" >> "$GITHUB_OUTPUT"
+            echo "VERSION ${VERSION} is not the template placeholder"
+          fi
+
       - name: Check required files
+        if: steps.placeholder.outputs.placeholder == 'false'
         shell: bash
         run: |
           MISSING=""
@@ -128,6 +148,7 @@ jobs:
           echo "✓ All required files present"
 
       - name: Check CHANGELOG entry
+        if: steps.placeholder.outputs.placeholder == 'false'
         shell: bash
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -149,6 +170,7 @@ jobs:
           echo "✓ CHANGELOG entry found for ${VERSION}"
 
       - name: Check version regression
+        if: steps.placeholder.outputs.placeholder == 'false'
         shell: bash
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -177,6 +199,7 @@ jobs:
 
       - name: Check existing git tag
         id: tag-check
+        if: steps.placeholder.outputs.placeholder == 'false'
         shell: bash
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -197,6 +220,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
           VERSION_ERROR: ${{ steps.version.outputs.error_message }}
           TAG_EXISTS: ${{ steps.tag-check.outputs.tag_exists }}
+          PLACEHOLDER: ${{ steps.placeholder.outputs.placeholder }}
         run: |
           # job.status reflects whether ANY prior step in this job failed. Check it
           # FIRST — the version/tag outputs below only cover two of the several
@@ -213,6 +237,8 @@ jobs:
               echo "" >> "$GITHUB_STEP_SUMMARY"
               echo "${VERSION_ERROR}" >> "$GITHUB_STEP_SUMMARY"
             fi
+          elif [ "$PLACEHOLDER" = "true" ]; then
+            echo "⏭️ **VERSION is the template placeholder v0.0.0, nothing to publish.** To release, bump VERSION and add a matching CHANGELOG entry." >> "$GITHUB_STEP_SUMMARY"
           elif [ "$TAG_EXISTS" = "true" ]; then
             echo "⏭️ **Version ${VERSION} already published** — publish job will skip release creation" >> "$GITHUB_STEP_SUMMARY"
           elif [ -n "$VERSION" ]; then
@@ -227,6 +253,9 @@ jobs:
   publish:
     name: Publish Release
     needs: validate
+    # Skipped (run stays green, no environment approval requested) when VERSION is the template
+    # placeholder v0.0.0. Compared to 'false', so a missing output also skips it.
+    if: needs.validate.outputs.placeholder == 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: publication
@@ -263,7 +292,7 @@ jobs:
       # person's approval. With the key, the tag is pushed over SSH at the validated
       # commit and the release is created for that existing tag. Without it (a repo
       # not set up yet), the old GITHUB_TOKEN path runs; once the ruleset is active
-      # it is refused. Setup: the platform runbook, "Fork-only contribution".
+      # it is refused. Setup: an ABP platform administrator adds the deploy key and this secret.
       - name: Create GitHub release
         id: release
         shell: bash
@@ -303,7 +332,7 @@ jobs:
             fi
             RELEASE_ARGS=(--verify-tag)
           else
-            echo "::warning::No RELEASE_DEPLOY_KEY in the publication environment: creating the tag with GITHUB_TOKEN. The module-release-tags ruleset refuses this; add the publication environment's RELEASE_DEPLOY_KEY (platform runbook, 'Fork-only contribution')."
+            echo "::warning::No RELEASE_DEPLOY_KEY in the publication environment: creating the tag with GITHUB_TOKEN. The module-release-tags ruleset refuses this; ask an ABP platform administrator to add the repo's write deploy key as the publication environment's RELEASE_DEPLOY_KEY secret."
             RELEASE_ARGS=(--target main)
           fi
 
