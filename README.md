@@ -228,6 +228,8 @@ Same secrets and Bedrock role as the other AI workflows (the role's trust lists 
 **File:** `.github/workflows/tf-module-publication.yml`
 **Purpose:** Creates a GitHub release from the `VERSION` file on push to `main`.
 
+If `VERSION` is `v0.0.0` (the template placeholder a new module repo starts with), the run ends green with a notice and publishes nothing: no tag, release, attestation or `publication` approval request. To release, bump `VERSION` and add a matching `CHANGELOG.md` entry.
+
 #### Inputs
 
 None required.
@@ -236,7 +238,7 @@ None required.
 
 | Output | Description |
 |--------|-------------|
-| `version` | Published version string read from the `VERSION` file |
+| `version` | Published version string read from the `VERSION` file (empty when nothing was published, e.g. for `v0.0.0`) |
 
 #### Secrets
 
